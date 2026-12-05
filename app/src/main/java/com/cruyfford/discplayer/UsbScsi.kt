@@ -218,6 +218,31 @@ class UsbScsi private constructor(
     /** Chunks skipped in a row: a long run means the drive refuses the protected data. */
     @Volatile var consecutiveSkips = 0
 
+    fun readData(lba: Long, count: Int, out: ByteArray): Int {
+        if (lba < 0 || count !in 1..32 || out.size < count * 2048) return -1
+        return if (read10(lba, count, out, 0)) count else -1
+    }
+
+    fun readAudio(lba: Long, count: Int, out: ByteArray): Int {
+        if (lba < 0 || count !in 1..16 || out.size < count * 2352) return -1
+        val x = lba.toInt()
+        val cdb = byteArrayOf(0xBE.toByte(), 0x04, (x ushr 24).toByte(), (x ushr 16).toByte(), (x ushr 8).toByte(), x.toByte(), 0, 0, count.toByte(), 0x10, 0, 0)
+        return if (command(cdb, out, 0, count * 2352, DIR_IN) == OK) count else -1
+    }
+
+    fun audioTracks(): List<Pair<Int, Extent>> {
+        val b = ByteArray(804)
+        val c = byteArrayOf(0x43, 0, 0, 0, 0, 0, 0, (b.size ushr 8).toByte(), b.size.toByte(), 0)
+        if (command(c, b, 0, b.size, DIR_IN) != OK) return emptyList()
+        val end = minOf(b.size, ((b[0].toInt() and 255) shl 8) + (b[1].toInt() and 255) + 2)
+        val tracks = mutableListOf<Triple<Int, Int, Long>>()
+        for (i in 4 until end - 7 step 8) {
+            val lba = (0..3).fold(0L) { v, j -> (v shl 8) or (b[i+4+j].toLong() and 255) }
+            tracks.add(Triple(b[i+2].toInt() and 255, b[i+1].toInt() and 4, lba))
+        }
+        return tracks.zipWithNext().mapNotNull { (a, z) -> if (a.first in 1..99 && a.second == 0 && z.third > a.third) a.first to Extent(a.third, z.third-a.third) else null }
+    }
+
     private fun read10(lba: Long, count: Int, out: ByteArray, off: Int, timeoutMs: Int = 15000): Boolean {
         val l = lba.toInt()
         val cdb = byteArrayOf(

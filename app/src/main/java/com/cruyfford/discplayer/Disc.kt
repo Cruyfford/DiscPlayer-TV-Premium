@@ -17,9 +17,15 @@ data class DiscTitle(
     /** First sector of the VTS title VOBs: where the CSS title key is fetched. */
     val keyLba: Long = extents.first().lba,
     val pgc: Int = 0,
+    val fileName: String = "",
+    val exactBytes: Long = -1,
+    val audioCd: Boolean = false,
 ) {
     val totalSectors: Long get() = extents.sumOf { it.sectors }
-    val sizeBytes: Long get() = totalSectors * 2048
+    val sectorBytes: Int get() = if (audioCd) 2352 else 2048
+    val sizeBytes: Long get() = if (audioCd) totalSectors * 2352 + 44 else if (exactBytes >= 0) exactBytes else totalSectors * 2048
+    val isFile: Boolean get() = fileName.isNotEmpty()
+    val extension: String get() = if (audioCd) "wav" else if (isFile) fileName.substringAfterLast('.', "bin").lowercase() else "vob"
     val keyStart: Int get() = keyLba.toInt()
     var id = 0
     var isMain = false
@@ -27,6 +33,7 @@ data class DiscTitle(
     /** Episode number on a series disc, 0 otherwise. */
     var episode = 0
     val displayName: String get() = when {
+        isFile -> fileName.substringAfterLast('/').substringBeforeLast('.')
         episode > 0 -> "الحلقة $episode"
         playAll -> "تشغيل الكل"
         isMain -> "الفيلم الرئيسي"
@@ -41,6 +48,7 @@ object DiscSession {
     @Volatile var label: String = ""
     @Volatile var server: DiscServer? = null
     @Volatile var encrypted = false
+    @Volatile var mediaKind = "DVD-Video"
     @Volatile var series = false
     @Volatile var rpc: UsbScsi.Rpc? = null
     @Volatile var discRegions: List<Int> = emptyList()
@@ -90,11 +98,18 @@ object DiscSession {
 
     /** Called after DvdNative.nativeOpen succeeded. */
     fun loadDisc() {
+        mediaKind = "DVD-Video"
         encrypted = DvdNative.nativeIsScrambled()
         val (lbl, list) = DiscParser.parse()
         label = lbl
         series = list.any { it.episode > 0 }
         titles = list
+        if (server == null) server = DiscServer().also { it.start() }
+    }
+
+    fun loadFiles(kind: String, lbl: String, list: List<DiscTitle>) {
+        mediaKind = kind; label = lbl; encrypted = false; series = false; rpc = null; discRegions = emptyList()
+        titles = list.onEachIndexed { i, t -> t.id = i + 1; t.isMain = i == 0 }
         if (server == null) server = DiscServer().also { it.start() }
     }
 

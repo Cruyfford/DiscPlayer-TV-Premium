@@ -323,14 +323,14 @@ class MainActivity : Activity() {
         updateDriveChip()
 
         val label = DiscSession.label
-        val name = MovieLookup.savedName(this, label) ?: MovieLookup.cleanLabel(label)
+        val name = if (main.isFile) null else MovieLookup.savedName(this, label) ?: MovieLookup.cleanLabel(label)
         val eps = DiscSession.titles.count { it.episode > 0 }
         discBadge.text = listOfNotNull(
-            if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  تم العثور على القرص",
+            if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  ${DiscSession.mediaKind} · تم العثور على القرص",
             if (eps > 0) "$eps حلقات" else null,
         ).joinToString("  ·  ")
         playButton.text = if (eps > 0) "▶   الحلقة 1" else "▶   تشغيل"
-        movieTitle.text = (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
+        movieTitle.text = if (main.isFile) main.displayName else (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
         plot.text = ""
         arTitle.visibility = View.GONE
         poster.setImageDrawable(null)
@@ -563,7 +563,7 @@ class MainActivity : Activity() {
         while (!destroyed && gen == generation) {
             when (s.testUnitReady()) {
                 UsbScsi.Ready.READY -> break
-                UsbScsi.Ready.NO_DISC -> setStatus("💿", "أدخل قرص الفيلم", "حط قرص DVD في القارئ وبيبدأ تلقائياً.", false)
+                UsbScsi.Ready.NO_DISC -> setStatus("💿", "أدخل قرص الفيلم", "أدخل قرص فيديو أو صوت أو بيانات في القارئ.", false)
                 UsbScsi.Ready.BUSY -> setStatus("⏳", "جاري قراءة القرص…", "القارئ يدوّر القرص، لحظات.", true)
                 UsbScsi.Ready.GONE -> { DiscSession.reset(); showNoDrive(); return }
             }
@@ -571,6 +571,25 @@ class MainActivity : Activity() {
         }
         if (destroyed || gen != generation) return
 
+        val scan = runCatching { MediaDisc.scan(s) }.getOrNull()
+        if (scan != null && scan.kind != "DVD-Video" && scan.titles.isNotEmpty()) {
+            if (destroyed || gen != generation) return
+            DiscSession.loadFiles(scan.kind, scan.label, scan.titles)
+            showTitles()
+            return
+        }
+        if (scan == null || scan.kind != "DVD-Video") {
+            val tracks = runCatching { s.audioTracks() }.getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) {
+                if (destroyed || gen != generation) return
+                DiscSession.loadFiles("Audio CD", "Audio CD", tracks.map { (n, extent) ->
+                    DiscTitle(0, listOf(extent), extent.sectors * 1000 / 75, emptyList(), emptyList(),
+                        fileName = "المقطع $n.wav", audioCd = true)
+                })
+                showTitles()
+                return
+            }
+        }
         DiscSession.rpc = s.rpcState()
         DiscSession.discRegions = s.discRegions()
         DLog.add("drive: ${s.vendor} ${s.product}, ${DiscSession.rpc ?: "no RPC info"}")
@@ -588,7 +607,7 @@ class MainActivity : Activity() {
             Log.e(TAG, "parse failed", e)
             DLog.add("parse failed: ${e.message}")
             DiscSession.closeDisc()
-            setStatus("⚠️", "هذا ليس قرص أفلام DVD", "التطبيق يشغّل أقراص DVD-Video. (${e.message})", false)
+            setStatus("⚠️", "هذا ليس قرص أفلام DVD", "لم يتم العثور على وسائط مدعومة أو تعذرت القراءة. (${e.message})", false)
             return
         }
         if (DiscSession.titles.isEmpty()) {

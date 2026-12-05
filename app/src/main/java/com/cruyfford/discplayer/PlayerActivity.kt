@@ -151,7 +151,7 @@ class PlayerActivity : Activity() {
     private fun startMedia() {
         val url = demoUrl ?: DiscSession.server?.urlFor(title) ?: return
         val media = Media(libVlc, Uri.parse(url)).apply {
-            if (demoUrl == null) addOption(":demux=ps")
+            if (demoUrl == null && !title.isFile) addOption(":demux=ps")
             when (prefs.getInt("deint", 0)) {
                 1 -> addOption(":deinterlace=0")
                 2 -> { addOption(":deinterlace=1"); addOption(":deinterlace-mode=yadif2x") }

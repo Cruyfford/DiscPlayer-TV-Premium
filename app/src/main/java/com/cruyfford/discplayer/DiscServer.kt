@@ -16,7 +16,7 @@ class DiscServer : Thread("DiscServer") {
 
     init { isDaemon = true }
 
-    fun urlFor(t: DiscTitle) = "http://127.0.0.1:$port/t/${t.id}.vob"
+    fun urlFor(t: DiscTitle) = "http://127.0.0.1:$port/t/${t.id}.${t.extension}"
 
     override fun run() {
         while (!socket.isClosed) {
@@ -42,7 +42,7 @@ class DiscServer : Thread("DiscServer") {
         val path = parts.getOrNull(1) ?: return
         val out = BufferedOutputStream(c.getOutputStream(), 256 * 1024)
 
-        val id = Regex("/t/(\\d+)\\.vob").find(path)?.groupValues?.get(1)?.toIntOrNull()
+        val id = Regex("/t/(\\d+)\\.[a-z0-9]+").matchEntire(path)?.groupValues?.get(1)?.toIntOrNull()
         val title = DiscSession.titles.firstOrNull { it.id == id }
         if (title == null) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -63,13 +63,13 @@ class DiscServer : Thread("DiscServer") {
                 start = maxOf(0, size - b.toLong())
             }
         }
-        if (start >= size) {
+        if (start < 0 || start >= size || end < start) {
             out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$size\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             out.flush(); return
         }
         val header = StringBuilder()
         header.append(if (range != null) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
-        header.append("Content-Type: video/mpeg\r\nAccept-Ranges: bytes\r\nConnection: close\r\n")
+        header.append("Content-Type: ${if (title.audioCd) "audio/wav" else if (title.isFile) "application/octet-stream" else "video/mpeg"}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n")
         header.append("Content-Length: ${end - start + 1}\r\n")
         if (range != null) header.append("Content-Range: bytes $start-$end/$size\r\n")
         header.append("\r\n")
@@ -77,21 +77,34 @@ class DiscServer : Thread("DiscServer") {
         if (method.equals("HEAD", true)) { out.flush(); return }
 
         DLog.add("serve #${title.id} (VTS ${title.vts} PGC ${title.pgc}): bytes $start-$end")
-        val buf = ByteArray(32 * 2048)
+        val unit = title.sectorBytes
+        val buf = ByteArray(32 * unit)
         var pos = start
+        val prefix = if (title.audioCd) 44 else 0
+        if (title.audioCd && pos < 44) {
+            val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            h.put("RIFF".toByteArray()).putInt((size - 8).toInt()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(2.toShort()).putInt(44100).putInt(176400).putShort(4.toShort()).putShort(16.toShort()).put("data".toByteArray()).putInt((size - 44).toInt())
+            val n = minOf(end + 1 - pos, 44 - pos).toInt()
+            out.write(h.array(), pos.toInt(), n); pos += n
+        }
         while (pos <= end) {
-            val sector = pos / 2048
-            val within = (pos % 2048).toInt()
+            if (DiscSession.titles.none { it === title }) break
+            val sector = (pos - prefix) / unit
+            val within = ((pos - prefix) % unit).toInt()
             val (lba, leftInExtent) = locate(title, sector) ?: break
-            val needed = (end - sector * 2048) / 2048 + 1
-            val n = minOf(32L, leftInExtent, needed).toInt()
+            val needed = (end - prefix - sector * unit) / unit + 1
+            val n = minOf(if (title.audioCd) 16L else 32L, leftInExtent, needed).toInt()
             val t0 = System.currentTimeMillis()
-            val got = DiscSession.read(lba, n, buf, title.keyStart)
+            val got = when {
+                title.audioCd -> DiscSession.scsi?.readAudio(lba, n, buf) ?: -1
+                title.isFile -> DiscSession.scsi?.readData(lba, n, buf) ?: -1
+                else -> DiscSession.read(lba, n, buf, title.keyStart)
+            }
             DLog.lastReadMs = System.currentTimeMillis() - t0
             if (DLog.lastReadMs > 3000) DLog.add("slow read at $lba: ${DLog.lastReadMs} ms")
             if (got <= 0) { DLog.add("read failed at $lba: ${DvdNative.nativeError()}"); break }
-            val bytes = minOf(got * 2048L - within, end + 1 - pos).toInt()
-            if ((DiscSession.scsi?.consecutiveSkips ?: 0) >= 1 && DLog.bytesServed < 16L * 1024 * 1024) {
+            val bytes = minOf(got * unit.toLong() - within, end + 1 - pos).toInt()
+            if (!title.isFile && (DiscSession.scsi?.consecutiveSkips ?: 0) >= 1 && DLog.bytesServed < 16L * 1024 * 1024) {
                 DLog.add("drive refuses protected sectors at $lba, stopping")
                 DiscSession.playError = DiscSession.refusalReason()
                 break
