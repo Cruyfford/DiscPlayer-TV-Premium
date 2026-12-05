@@ -90,7 +90,7 @@ class PlayerActivity : Activity() {
         if (t == null || (DiscSession.server == null && demoUrl == null)) { finish(); return }
         title = t
         prefs = getSharedPreferences("player", 0)
-        resumeAt = Resume.get(this, t)
+        resumeAt = if (intent.getBooleanExtra("restart", false)) 0L else Resume.get(this, t)
         Ui.fullscreen(window)
 
         val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
@@ -598,7 +598,9 @@ class PlayerActivity : Activity() {
 
     private fun autoSelectArabic() {
         if (isFinishing) return
-        subChoices().firstOrNull { it.second.startsWith("العربية") }?.let { player.setSpuTrack(it.first) }
+        val wanted = intent.getStringExtra("subtitle_language") ?: "العربية"
+        if (wanted == "إيقاف") player.setSpuTrack(-1)
+        else subChoices().firstOrNull { it.second.startsWith(wanted) }?.let { player.setSpuTrack(it.first) }
         audioChoices().firstOrNull { it.second.startsWith("العربية") }?.let { player.setAudioTrack(it.first) }
     }
 

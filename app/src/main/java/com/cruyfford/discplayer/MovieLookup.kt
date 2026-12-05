@@ -16,6 +16,7 @@ data class MovieInfo(
     val genre: String,
     val plot: String,
     val posterUrl: String,
+    val backdropUrl: String = "",
 )
 
 /** Finds the film's poster and details online from the disc name (iTunes Search API, no key needed). */
@@ -43,7 +44,8 @@ object MovieLookup {
         c.getSharedPreferences("names", 0).edit().putString(label, name).apply()
 
     /** iTunes first (sharp posters), then Wikipedia; Arabic title and summary from Arabic Wikipedia when available. */
-    fun search(query: String): MovieInfo? {
+    fun search(query: String, tmdbKey: String = ""): MovieInfo? {
+        if (tmdbKey.isNotBlank()) runCatching { tmdb(query, tmdbKey) }.getOrNull()?.let { return it }
         val ti = runCatching { itunes(query) }.getOrNull()
         val wiki = runCatching { wikipedia(query) }.getOrNull()
         if (ti == null) return wiki
@@ -52,6 +54,20 @@ object MovieLookup {
             arabicTitle = wiki.arabicTitle,
             plot = if (wiki.plot.any { c -> c in '\u0600'..'\u06FF' } || ti.plot.isBlank()) wiki.plot else ti.plot,
         )
+    }
+
+    private fun tmdb(query: String, key: String): MovieInfo? {
+        val q = URLEncoder.encode(query, "UTF-8")
+        val k = URLEncoder.encode(key, "UTF-8")
+        val url = "https://api.themoviedb.org/3/search/movie?api_key=$k&query=$q"
+        val r = getJson(url)?.optJSONArray("results")?.optJSONObject(0) ?: return null
+        val id = r.optLong("id")
+        val ar = if (id > 0) getJson("https://api.themoviedb.org/3/movie/$id?api_key=$k&language=ar") else null
+        fun image(path: String, size: String) = if (path.startsWith("/")) "https://image.tmdb.org/t/p/$size$path" else ""
+        return MovieInfo(title = r.optString("title", query), arabicTitle = ar?.optString("title") ?: "",
+            year = r.optString("release_date").take(4), genre = ar?.optJSONArray("genres")?.optJSONObject(0)?.optString("name") ?: "",
+            plot = ar?.optString("overview")?.takeIf { it.isNotBlank() } ?: r.optString("overview"),
+            posterUrl = image(r.optString("poster_path"), "w780"), backdropUrl = image(r.optString("backdrop_path"), "w1280"))
     }
 
     private fun wikipedia(query: String): MovieInfo? {
@@ -130,7 +146,7 @@ object MovieLookup {
         conn.setRequestProperty("User-Agent", "DiscPlayer-TV")
         try {
             val code = conn.responseCode
-            if (code != 200) { DLog.add("net $code: ${url.take(80)}"); null } else conn.inputStream.use { it.readBytes() }
+            if (code != 200) { DLog.add("net $code: ${URL(url).host}"); null } else conn.inputStream.use { it.readBytes() }
         } finally {
             conn.disconnect()
         }

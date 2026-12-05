@@ -77,6 +77,12 @@ class MainActivity : Activity() {
     private lateinit var plot: TextView
     private lateinit var warning: TextView
     private lateinit var playButton: TextView
+    private lateinit var continueButton: TextView
+    private lateinit var discTypeChip: TextView
+    private lateinit var subtitleRow: LinearLayout
+    private var subtitleLanguage = "العربية"
+    private var uiScale = 1f
+    private var currentTitleName = ""
     private lateinit var regionButton: TextView
     private lateinit var extrasHeader: TextView
     private lateinit var extrasRow: LinearLayout
@@ -173,46 +179,59 @@ class MainActivity : Activity() {
         background = Ui.rounded(this@MainActivity, color, 20)
     }
 
+    // The reference design uses a 1536x864 canvas; scale every element together
+    // so the composition stays consistent on 1080p and 4K televisions.
+    private fun px(n: Int) = (n * uiScale).toInt().coerceAtLeast(if (n > 0) 1 else 0)
+    private fun sized(v: TextView, size: Int) = v.apply {
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(size).toFloat())
+        includeFontPadding = false
+    }
+    private fun put(parent: FrameLayout, v: View, x: Int, y: Int, w: Int, h: Int) {
+        parent.addView(v, FrameLayout.LayoutParams(px(w), px(h), Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = px(x); topMargin = px(y)
+        })
+    }
+    private fun glass(v: View, primary: Boolean = false) {
+        fun surface(focused: Boolean) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            if (focused || primary) intArrayOf(0xFF258EF3.toInt(), 0xFF124A93.toInt())
+            else intArrayOf(0xD23B4854.toInt(), 0xD217242F.toInt())).apply {
+            cornerRadius = px(12).toFloat()
+            setStroke(px(if (focused) 3 else 1), if (focused) 0xFF69D4FF.toInt() else 0xFF62717D.toInt())
+        }
+        v.background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), surface(true))
+            addState(intArrayOf(android.R.attr.state_pressed), surface(true))
+            addState(intArrayOf(), surface(false))
+        }
+        v.isFocusable = true; v.isClickable = true
+        v.setOnFocusChangeListener { view, has ->
+            view.animate().scaleX(if (has) 1.025f else 1f).scaleY(if (has) 1.025f else 1f).setDuration(130).start()
+            view.elevation = if (has) px(12).toFloat() else 0f
+        }
+    }
+    private fun action(label: String, size: Int = 23, primary: Boolean = false, click: () -> Unit) =
+        sized(Ui.text(this, label, 18f, Ui.TEXT, true), size).apply {
+            gravity = Gravity.CENTER; maxLines = 1
+            glass(this, primary); setOnClickListener { click() }
+        }
+
     private fun buildUi() {
         val c = this
+        val dm = resources.displayMetrics
+        uiScale = minOf(dm.widthPixels / 1536f, dm.heightPixels / 864f)
         val root = FrameLayout(c).apply {
-            setBackgroundColor(Ui.BG_TOP)
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setBackgroundColor(0xFF09131F.toInt()); layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-
+        val canvas = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false }
+        root.addView(canvas, FrameLayout.LayoutParams(px(1536), px(864), Gravity.CENTER))
         bgImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
-        root.addView(bgImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.addView(View(c).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(0x77080B15, 0xCC080B15.toInt(), 0xEE080B15.toInt()))
-        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.addView(View(c).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(0xFF0A0E1A.toInt(), 0x000A0E1A))
-        }, FrameLayout.LayoutParams(MATCH_PARENT, dp(260), Gravity.BOTTOM))
-
-        val col = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(48), dp(27), dp(48), dp(20))
-        }
-        root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-        // Top bar
-        val top = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        top.addView(ImageView(c).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        top.addView(Ui.text(c, "DiscPlayer-TV Premium", 20f, bold = true).apply { setPadding(dp(12), 0, dp(16), 0) })
-        driveChip = chip("لا يوجد قارئ", 0x1FFFFFFF, Ui.SUB)
-        top.addView(driveChip)
-        regionChip = chip("", 0x1FFFFFFF, Ui.SUB).apply { visibility = View.GONE }
-        top.addView(regionChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
-        top.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
-        clock = Ui.text(c, "", 22f, bold = true).apply { setPaddingRelative(0, 0, dp(18), 0) }
-        top.addView(clock)
-        top.addView(pill("🛠", 1) { startActivity(Intent(this, DiagActivity::class.java)) }.apply {
-            textSize = 16f; setPadding(dp(16), dp(8), dp(16), dp(8))
-        })
-        col.addView(top)
-
+        put(canvas, bgImage, 440, 0, 1096, 680)
+        put(canvas, View(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF09131F.toInt(), 0xA009131F.toInt(), 0x3309131F))
+        }, 0, 0, 1536, 680)
+        put(canvas, View(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xFF09131F.toInt(), 0xD009131F.toInt(), 0x0009131F))
+        }, 0, 360, 1536, 504)
         // Status panel (no drive / no disc / working)
         statusPanel = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         statusIcon = Ui.text(c, "🔌", 76f).apply { gravity = Gravity.CENTER }
@@ -228,64 +247,133 @@ class MainActivity : Activity() {
         statusEject = pill("⏏  إخراج القرص", 1) { eject() }
         sb.addView(statusEject, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         statusPanel.addView(sb, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
-        col.addView(statusPanel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        canvas.addView(statusPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { topMargin = px(90) })
 
-        // Movie panel
-        heroPanel = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val hero = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
+
+        heroPanel = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; clipChildren = false }
+        val hero = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false }
+        heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        canvas.addView(heroPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
         val posterFrame = FrameLayout(c).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF223566.toInt(), 0xFF141B30.toInt())).apply {
-                cornerRadius = dp(22).toFloat()
-            }
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-            clipToOutline = true
-            elevation = dp(16).toFloat()
+            background = Ui.rounded(c, 0xFF152330.toInt(), 9, 0xFFB6A58B.toInt(), 1)
+            outlineProvider = ViewOutlineProvider.BACKGROUND; clipToOutline = true
         }
-        posterHolder = Ui.text(c, "💿", 80f).apply { gravity = Gravity.CENTER }
+        posterHolder = sized(Ui.text(c, "💿", 80f), 80).apply { gravity = Gravity.CENTER }
         posterFrame.addView(posterHolder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         poster = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         posterFrame.addView(poster, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        val ph = (resources.displayMetrics.heightPixels * 0.48).toInt()
-        hero.addView(posterFrame, LinearLayout.LayoutParams(ph * 2 / 3, ph))
+        posterFrame.addView(View(c).apply {
+            background = GradientDrawable().apply { setColor(0x00000000); cornerRadius = px(12).toFloat(); setStroke(px(2), 0xB5C2B39A.toInt()) }
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        put(hero, posterFrame, 76, 104, 326, 480)
 
-        val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL; setPadding(dp(32), 0, 0, 0) }
-        discBadge = chip("", 0x33D4AF37, Ui.GOLD)
-        info.addView(discBadge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        movieTitle = Ui.text(c, "", 40f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        info.addView(movieTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        arTitle = Ui.text(c, "", 26f, Ui.TEXT, true).apply { visibility = View.GONE; maxLines = 1 }
-        info.addView(arTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        metaRow = Ui.row(c)
-        info.addView(metaRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        warning = Ui.text(c, "", 16f, Ui.GOLD, true).apply { visibility = View.GONE }
-        info.addView(warning, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-
-        val buttons = Ui.row(c)
-        val gap = { LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(14) } }
-        playButton = pill("▶   تشغيل", 0) { mainTitle()?.let(::play) }
-        regionButton = pill("🌍  ضبط المنطقة", 2) { askRegion() }
-        buttons.addView(playButton, gap())
-        buttons.addView(regionButton, gap())
-        buttons.addView(pill("✎  اسم الفيلم", 1) { askName() }, gap())
-        buttons.addView(pill("⏏", 1) { eject() }, gap())
-        buttons.addView(pill("↻", 1) { rescan() }, gap())
-        info.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
-        plot = Ui.text(c, "", 16f, 0xFFC9D1E3.toInt()).apply {
-            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f)
+        arTitle = sized(Ui.text(c, "", 36f, Ui.TEXT, true), 60).apply { gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        movieTitle = sized(Ui.text(c, "", 25f, 0xFFB4BDC9.toInt(), true), 35).apply {
+            gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL; textDirection = View.TEXT_DIRECTION_FIRST_STRONG; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        info.addView(plot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-        hero.addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(20) })
+        put(hero, arTitle, 446, 92, 1000, 78)
+        put(hero, movieTitle, 446, 170, 1000, 45)
+        metaRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        put(hero, metaRow, 448, 225, 990, 42)
+        discBadge = sized(Ui.text(c, "", 16f, Ui.GOLD, true), 22).apply {
+            gravity = Gravity.CENTER; maxLines = 1
+            background = GradientDrawable().apply { setColor(0x8847310F.toInt()); cornerRadius = px(25).toFloat(); setStroke(px(2), Ui.GOLD) }
+        }
+        put(hero, discBadge, 448, 285, 420, 41)
+        plot = sized(Ui.text(c, "", 16f, 0xFFE5EBF1.toInt()), 23).apply {
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+        }
+        put(hero, plot, 448, 339, 900, 66)
+        warning = sized(Ui.text(c, "", 16f, Ui.GOLD, true), 17).apply { maxLines = 1; visibility = View.GONE; gravity = Gravity.RIGHT }
+        put(hero, warning, 448, 409, 1019, 24)
 
-        extrasHeader = Ui.text(c, "عناوين أخرى في القرص", 17f, Ui.SUB, true)
-        heroPanel.addView(extrasHeader, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        val hs = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false }
-        extrasRow = Ui.row(c).apply { setPadding(dp(6), dp(10), dp(6), dp(6)) }
-        hs.addView(extrasRow)
-        heroPanel.addView(hs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        col.addView(heroPanel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val settings = action("الإعدادات  ⚙") { showPremiumSettings() }
+        val online = action("الترجمة من الإنترنت  ⇩") { searchOnlineSubtitles() }
+        continueButton = action("متابعة  ◉") { mainTitle()?.let { play(it) } }
+        playButton = action("تشغيل  ▶", 27, true) { mainTitle()?.let { play(it, true) } }
+        regionButton = action("ضبط المنطقة") { askRegion() }.apply { visibility = View.GONE }
+        put(hero, settings, 436, 435, 223, 62)
+        put(hero, online, 674, 435, 312, 62)
+        put(hero, continueButton, 1001, 435, 213, 62)
+        put(hero, playButton, 1229, 435, 239, 62)
+        put(hero, regionButton, 1115, 283, 353, 43)
 
+        val subtitleBar = FrameLayout(c).apply {
+            background = GradientDrawable().apply { setColor(0xB51B2834.toInt()); cornerRadius = px(12).toFloat(); setStroke(px(1), 0xFF64717E.toInt()) }
+        }
+        put(hero, subtitleBar, 436, 524, 1032, 62)
+        val scroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        subtitleRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(8), px(6), px(8), px(6)) }
+        scroll.addView(subtitleRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        put(subtitleBar, scroll, 10, 3, 850, 56)
+        put(subtitleBar, sized(Ui.text(c, "الترجمة:  CC", 15f, Ui.TEXT, true), 21).apply { gravity = Gravity.CENTER }, 858, 0, 172, 62)
+
+        extrasHeader = sized(Ui.text(c, "عناوين أخرى في القرص  ▤", 17f, Ui.TEXT, true), 26).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL }
+        put(hero, extrasHeader, 78, 615, 1390, 48)
+        val hs = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; clipChildren = false; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        extrasRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(5), px(8), px(5), px(8)); clipChildren = false }
+        hs.addView(extrasRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        put(hero, hs, 76, 671, 1380, 164)
+        put(hero, action("‹", 30) { hs.smoothScrollBy(-px(550), 0) }, 28, 726, 44, 44)
+        put(hero, action("›", 30) { hs.smoothScrollBy(px(550), 0) }, 1466, 726, 44, 44)
+
+        val header = FrameLayout(c)
+        put(canvas, header, 0, 0, 1536, 88)
+        put(header, ImageView(c).apply { setImageResource(R.mipmap.ic_launcher) }, 48, 15, 63, 63)
+        put(header, sized(Ui.text(c, "DiscPlayer-TV", 20f, Ui.TEXT, true), 30).apply { gravity = Gravity.LEFT; textDirection = View.TEXT_DIRECTION_LTR }, 130, 13, 280, 40)
+        put(header, sized(Ui.text(c, "مشغّل الأقراص", 16f), 22).apply { gravity = Gravity.LEFT }, 132, 49, 270, 29)
+        discTypeChip = sized(Ui.text(c, "DiscPlayer", 15f, Ui.TEXT, true), 20).apply { gravity = Gravity.CENTER; background = Ui.rounded(c, 0x991D2935.toInt(), 22, 0xFF637080.toInt(), 1) }
+        put(header, discTypeChip, 927, 20, 200, 42)
+        driveChip = sized(Ui.text(c, "لا يوجد قارئ", 15f, Ui.SUB, true), 20).apply { gravity = Gravity.CENTER; maxLines = 1; background = Ui.rounded(c, 0x99142D27.toInt(), 22, 0xFF399F61.toInt(), 1) }
+        put(header, driveChip, 1146, 20, 210, 42)
+        clock = sized(Ui.text(c, "", 18f, Ui.TEXT, true), 24).apply { gravity = Gravity.CENTER }
+        put(header, clock, 1375, 20, 130, 42)
+        regionChip = sized(Ui.text(c, "", 12f), 15).apply { visibility = View.GONE; gravity = Gravity.CENTER }
+        put(header, regionChip, 440, 26, 470, 30)
         setContentView(root)
+    }
+
+    private fun showPremiumSettings() {
+        val labels = arrayOf("اسم الفيلم", "ضبط منطقة DVD", "إخراج القرص", "إعادة الفحص", "تشخيص القارئ", "مفتاح صور TMDB")
+        AlertDialog.Builder(this).setTitle("الإعدادات").setItems(labels) { _, i ->
+            when (i) {
+                0 -> askName()
+                1 -> askRegion()
+                2 -> eject()
+                3 -> rescan()
+                4 -> startActivity(Intent(this, DiagActivity::class.java))
+                5 -> {
+                    val input = EditText(this).apply { setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+                    AlertDialog.Builder(this).setTitle("مفتاح TMDB API v3 (اختياري)").setView(input)
+                        .setPositiveButton("حفظ") { _, _ -> getSharedPreferences("artwork", 0).edit().putString("tmdb", input.text.toString().trim()).apply(); if (currentTitleName.isNotBlank()) lookup(currentTitleName) }
+                        .setNegativeButton("إلغاء", null).show()
+                }
+            }
+        }.show()
+    }
+    private fun searchOnlineSubtitles() {
+        val uri = android.net.Uri.parse("https://www.opensubtitles.com/").buildUpon().appendQueryParameter("query", currentTitleName.ifBlank { movieTitle.text.toString() }).build()
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }.onFailure {
+            Toast.makeText(this, "لا يوجد متصفح. ابحث عن الفيلم في OpenSubtitles.com", Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun renderSubtitleChoices(t: DiscTitle) {
+        subtitleRow.removeAllViews()
+        val langs = listOf("إيقاف") + t.subs.map { it.substringBefore(" ·") }.distinct()
+        if (subtitleLanguage !in langs) subtitleLanguage = if ("العربية" in langs) "العربية" else "إيقاف"
+        langs.forEach { lang ->
+            val button = action(if (lang == subtitleLanguage) "$lang ✓" else lang, 20, lang == subtitleLanguage) {
+                subtitleLanguage = lang
+                for (i in 0 until subtitleRow.childCount) {
+                    val v = subtitleRow.getChildAt(i) as TextView
+                    val value = v.tag as String
+                    v.text = if (value == lang) "$value ✓" else value
+                    glass(v, value == lang)
+                }
+            }.apply { tag = lang }
+            subtitleRow.addView(button, LinearLayout.LayoutParams(px(157), px(43)).apply { marginEnd = px(10) })
+        }
     }
 
     private fun setStatus(icon: String, title: String, detail: String, busy: Boolean) = runOnUiThread {
@@ -302,7 +390,7 @@ class MainActivity : Activity() {
 
     private fun updateDriveChip() {
         val s = DiscSession.scsi
-        driveChip.text = if (s != null) "●  ${s.vendor} ${s.product}".trim() else "لا يوجد قارئ"
+        driveChip.text = if (s != null) "● القارئ متصل" else if (intent.getBooleanExtra("demo", false)) "عرض تجريبي" else "لا يوجد قارئ"
         driveChip.setTextColor(if (s != null) 0xFF7BE0A0.toInt() else Ui.SUB)
         val r = DiscSession.rpc
         if (s != null && r != null && r.rpc2) {
@@ -322,6 +410,7 @@ class MainActivity : Activity() {
         heroPanel.visibility = View.VISIBLE
         updateDriveChip()
 
+        discTypeChip.text = DiscSession.mediaKind
         val label = DiscSession.label
         val name = if (main.isFile) null else MovieLookup.savedName(this, label) ?: MovieLookup.cleanLabel(label)
         val eps = DiscSession.titles.count { it.episode > 0 }
@@ -331,8 +420,11 @@ class MainActivity : Activity() {
         ).joinToString("  ·  ")
         playButton.text = if (eps > 0) "▶   الحلقة 1" else "▶   تشغيل"
         movieTitle.text = if (main.isFile) main.displayName else (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
+        currentTitleName = name ?: movieTitle.text.toString()
         plot.text = ""
-        arTitle.visibility = View.GONE
+        arTitle.text = movieTitle.text
+        arTitle.visibility = View.VISIBLE
+        renderSubtitleChoices(main)
         poster.setImageDrawable(null)
         poster.alpha = 0f
         posterBmp = null
@@ -365,27 +457,27 @@ class MainActivity : Activity() {
         if (t.durationMs > 0) items += "⏱ ${Ui.formatTime(t.durationMs)}"
         m?.genre?.takeIf { it.isNotBlank() }?.let { items += it }
         if (t.audio.any { "5.1" in it }) items += "5.1"
-        if (t.audio.isNotEmpty()) items += "🔊 " + t.audio.map { it.substringBefore(" ·") }.distinct().joinToString("، ")
-        if (t.subs.isNotEmpty()) items += "💬 " + t.subs.distinct().take(4).joinToString("، ")
         items.forEach {
-            metaRow.addView(chip(it), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(10) })
+            metaRow.addView(sized(chip(it), 21), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = px(12) })
         }
     }
 
     private fun lookup(name: String) {
         val gen = ++lookupGen
         net.execute {
-            val m = runCatching { MovieLookup.search(name) }.getOrNull()
+            val key = getSharedPreferences("artwork", 0).getString("tmdb", "") ?: ""
+            val m = runCatching { MovieLookup.search(name, key) }.getOrNull()
             val bmp = m?.let { runCatching { MovieLookup.poster(this, it.posterUrl) }.getOrNull() }
-            val blur = bmp?.let { Bitmap.createScaledBitmap(it, 480, 720, true) }
+            val blur = m?.takeIf { it.backdropUrl.isNotBlank() }?.let { runCatching { MovieLookup.poster(this, it.backdropUrl) }.getOrNull() } ?: bmp
             DLog.add("poster lookup '$name' -> ${m?.title ?: "not found"}")
             runOnUiThread {
                 if (gen != lookupGen || destroyed) return@runOnUiThread
                 val main = mainTitle() ?: return@runOnUiThread
                 if (m != null) {
                     movieTitle.text = m.title
-                    arTitle.text = m.arabicTitle
-                    arTitle.visibility = if (m.arabicTitle.isBlank()) View.GONE else View.VISIBLE
+                    currentTitleName = m.title
+                    arTitle.text = m.arabicTitle.ifBlank { m.title }
+                    arTitle.visibility = View.VISIBLE
                     plot.text = m.plot
                     fillMeta(main, m)
                 }
@@ -417,11 +509,11 @@ class MainActivity : Activity() {
     private fun refreshCards() {
         val main = mainTitle() ?: return
         val r = Resume.get(this, main)
-        playButton.text = when {
-            r > 0 -> "▶   متابعة من ${Ui.formatTime(r)}"
-            main.episode > 0 -> "▶   الحلقة 1"
-            else -> "▶   تشغيل"
-        }
+        playButton.text = "تشغيل  ▶"
+        continueButton.text = if (r > 0) "متابعة  ◉" else "متابعة  ◉"
+        continueButton.isEnabled = r > 0
+        continueButton.isFocusable = r > 0
+        continueButton.alpha = if (r > 0) 1f else .55f
         val hadFocus = extrasRow.findFocus()?.let { extrasRow.indexOfChild(it) } ?: -1
         extrasRow.removeAllViews()
         val others = DiscSession.titles.filter { it !== main || it.episode > 0 }
@@ -432,10 +524,10 @@ class MainActivity : Activity() {
 
     /** Wide card with the poster as artwork, title, duration and how far it was watched. */
     private fun extraCard(t: DiscTitle): View {
-        val w = dp(260)
-        val h = dp(118)
+        val w = px(263)
+        val h = px(148)
         val card = FrameLayout(this).apply {
-            Ui.focusStyle(this, 0xFF1A2238.toInt(), 0xFF243156.toInt(), 18)
+            glass(this)
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             clipToOutline = true
             setOnClickListener { play(t) }
@@ -444,7 +536,7 @@ class MainActivity : Activity() {
             card.addView(ImageView(this).apply {
                 setImageBitmap(b)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                alpha = 0.45f
+                alpha = 0.8f
             }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         card.addView(View(this).apply {
@@ -455,8 +547,8 @@ class MainActivity : Activity() {
             gravity = Gravity.BOTTOM
             setPadding(dp(18), dp(12), dp(18), dp(14))
         }
-        texts.addView(Ui.text(this, "▶  ${t.displayName}", 19f, bold = true))
-        texts.addView(Ui.text(this, "⏱ ${Ui.formatTime(t.durationMs)}", 14f, 0xFFC9D1E3.toInt()))
+        texts.addView(sized(Ui.text(this, t.displayName, 19f, bold = true), 21).apply { maxLines = 1 })
+        texts.addView(sized(Ui.text(this, Ui.formatTime(t.durationMs), 14f, 0xFFC9D1E3.toInt()), 17))
         card.addView(texts, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val r = Resume.get(this, t)
         if (r > 0 && t.durationMs > 0) {
@@ -468,7 +560,7 @@ class MainActivity : Activity() {
             }
             card.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, dp(6), Gravity.BOTTOM))
         }
-        card.layoutParams = LinearLayout.LayoutParams(w, h).apply { marginEnd = dp(18) }
+        card.layoutParams = LinearLayout.LayoutParams(w, h).apply { marginEnd = px(15) }
         return card
     }
 
@@ -493,13 +585,14 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun play(t: DiscTitle) {
+    private fun play(t: DiscTitle, restart: Boolean = false) {
         if (DiscSession.server == null) return
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, t.id))
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, t.id).putExtra("restart", restart).putExtra("subtitle_language", subtitleLanguage))
     }
 
     /** Sample disc used only for screenshots (adb: --ez demo true). */
     private fun loadDemo() {
+        DiscSession.mediaKind = "DVD-Video"
         DiscSession.label = intent.getStringExtra("label") ?: "NIGHT_OF_THE_LIVING_DEAD"
         DiscSession.encrypted = true
         DiscSession.titles = listOf(
