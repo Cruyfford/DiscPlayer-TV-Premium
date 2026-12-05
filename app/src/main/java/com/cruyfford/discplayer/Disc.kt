@@ -4,6 +4,12 @@ import java.nio.charset.Charset
 
 data class Extent(val lba: Long, val sectors: Long)
 
+/** A DVD chapter (program): where it starts in time and in the title's byte stream. */
+data class Chapter(val number: Int, val timeMs: Long, val byteOffset: Long)
+
+/** Sectors [start, end) of one VOB file, decrypted with the CSS key found at [key]. */
+data class KeyRange(val start: Long, val end: Long, val key: Long)
+
 /**
  * One playable program: the cells of a PGC, in play order, as disc sector ranges.
  * Following the cells (like a real DVD player) skips dummy/unreadable areas of the VOB files.
@@ -32,7 +38,12 @@ data class DiscTitle(
     var playAll = false
     /** Episode number on a series disc, 0 otherwise. */
     var episode = 0
+    /** Chapters read from the IFO (DVD-Video only). */
+    var chapters: List<Chapter> = emptyList()
+    /** Track title from MusicBrainz (Audio CD). */
+    var trackName = ""
     val displayName: String get() = when {
+        trackName.isNotEmpty() -> trackName
         isFile -> fileName.substringAfterLast('/').substringBeforeLast('.')
         episode > 0 -> "الحلقة $episode"
         playAll -> "تشغيل الكل"
@@ -52,6 +63,19 @@ object DiscSession {
     @Volatile var series = false
     @Volatile var rpc: UsbScsi.Rpc? = null
     @Volatile var discRegions: List<Int> = emptyList()
+    /** VOB files and the key that decrypts each one: lets the whole disc be read as a clean image. */
+    @Volatile var keyRanges: List<KeyRange> = emptyList()
+    /** Size of the ISO 9660 volume in 2048-byte sectors. */
+    @Volatile var volumeSectors: Long = 0
+    /** Album, artist and cover of an Audio CD (MusicBrainz), or the film's artwork. */
+    @Volatile var poster: android.graphics.Bitmap? = null
+    @Volatile var backdrop: android.graphics.Bitmap? = null
+    @Volatile var displayTitle: String = ""
+    @Volatile var artist: String = ""
+    /** Sleep timer shared by all player screens: wall-clock deadline, 0 = off, -1 = end of the current title. */
+    @Volatile var sleepAt: Long = 0
+    /** Raw TOC of an Audio CD, for the MusicBrainz disc ID. */
+    @Volatile var cdToc: List<Triple<Int, Int, Long>> = emptyList()
 
     /** Drive region missing or not matching the disc: the drive will refuse protected sectors. */
     val regionProblem: Boolean get() {
@@ -96,12 +120,38 @@ object DiscSession {
         return out
     }
 
+    /**
+     * Reads [count] sectors of a clean (decrypted) disc image: VOB sectors are decrypted with the key of
+     * their file, everything else (file system, IFO) is read as is. Returns the sectors read, or -1.
+     */
+    fun readImage(lba: Long, count: Int, out: ByteArray): Int {
+        var done = 0
+        val ranges = keyRanges
+        while (done < count) {
+            val at = lba + done
+            val r = ranges.firstOrNull { at >= it.start && at < it.end }
+            val limit = when {
+                r != null -> r.end - at
+                else -> (ranges.filter { it.start > at }.minOfOrNull { it.start } ?: Long.MAX_VALUE) - at
+            }
+            val n = minOf(32L, limit, (count - done).toLong()).toInt()
+            val tmp = if (done == 0 && n == count) out else ByteArray(n * 2048)
+            val got = read(at, n, tmp, r?.key?.toInt() ?: -1)
+            if (got <= 0) return if (done > 0) done else -1
+            if (tmp !== out) System.arraycopy(tmp, 0, out, done * 2048, got * 2048)
+            done += got
+            if (got < n) break
+        }
+        return done
+    }
+
     /** Called after DvdNative.nativeOpen succeeded. */
     fun loadDisc() {
         mediaKind = "DVD-Video"
         encrypted = DvdNative.nativeIsScrambled()
         val (lbl, list) = DiscParser.parse()
         label = lbl
+        displayTitle = ""; artist = ""; poster = null; backdrop = null
         series = list.any { it.episode > 0 }
         titles = list
         if (server == null) server = DiscServer().also { it.start() }
@@ -109,6 +159,7 @@ object DiscSession {
 
     fun loadFiles(kind: String, lbl: String, list: List<DiscTitle>) {
         mediaKind = kind; label = lbl; encrypted = false; series = false; rpc = null; discRegions = emptyList()
+        keyRanges = emptyList(); volumeSectors = 0; displayTitle = ""; artist = ""; poster = null; backdrop = null; cdToc = emptyList()
         titles = list.onEachIndexed { i, t -> t.id = i + 1; t.isMain = i == 0 }
         if (server == null) server = DiscServer().also { it.start() }
     }
@@ -134,6 +185,7 @@ object DiscParser {
         val pvd = DiscSession.readBytes(16, 1)
         if (String(pvd, 1, 5, Charsets.US_ASCII) != "CD001") throw IllegalStateException("not ISO9660")
         val label = String(pvd, 40, 32, Charsets.US_ASCII).trim()
+        DiscSession.volumeSectors = u32le(pvd, 80)
         val rootLba = u32le(pvd, 156 + 2)
         val rootSize = u32le(pvd, 156 + 10)
         val root = listDir(rootLba, rootSize)
@@ -141,6 +193,7 @@ object DiscParser {
             ?: throw IllegalStateException("no VIDEO_TS")
         val files = listDir(videoTs.lba, videoTs.size)
 
+        DiscSession.keyRanges = keyRanges(files)
         val vobRe = Regex("VTS_(\\d\\d)_(\\d)\\.VOB", RegexOption.IGNORE_CASE)
         val groups = HashMap<Int, MutableList<Pair<Int, Entry>>>()
         for (f in files) {
@@ -163,6 +216,7 @@ object DiscParser {
                     val ext = mergeExtents(p.cells.map { Extent(vtsStart + it.first, it.second) })
                     if (ext.isEmpty() || p.durationMs < 60_000) continue
                     candidates += DiscTitle(vts, ext, p.durationMs, info.audio, info.subs, vtsStart, p.number)
+                        .apply { chapters = p.chapters }
                 }
             } else if (vobExtents.isNotEmpty()) {
                 DLog.add("VTS $vts: no usable PGC, playing VOB files")
@@ -196,6 +250,29 @@ object DiscParser {
         }
         result.forEachIndexed { i, t -> t.id = i + 1 }
         return label to result
+    }
+
+    /**
+     * Menu VOBs (VIDEO_TS.VOB, VTS_nn_0.VOB) carry their own key; the title VOBs of a VTS
+     * (VTS_nn_1..9.VOB) share the key found at the start of VTS_nn_1.VOB.
+     */
+    private fun keyRanges(files: List<Entry>): List<KeyRange> {
+        val re = Regex("(VIDEO_TS|VTS_(\\d\\d)_(\\d))\\.VOB", RegexOption.IGNORE_CASE)
+        val out = ArrayList<KeyRange>()
+        val titleStart = HashMap<String, Long>()
+        val vobs = files.mapNotNull { f -> re.matchEntire(f.name)?.let { m -> f to m } }.filter { it.first.size > 0 }
+        for ((f, m) in vobs) {
+            val vts = m.groupValues[2]
+            val part = m.groupValues[3].toIntOrNull() ?: 0
+            if (vts.isNotEmpty() && part >= 1) titleStart[vts] = minOf(titleStart[vts] ?: Long.MAX_VALUE, f.lba)
+        }
+        for ((f, m) in vobs) {
+            val vts = m.groupValues[2]
+            val part = m.groupValues[3].toIntOrNull() ?: 0
+            val key = if (vts.isNotEmpty() && part >= 1) titleStart[vts] ?: f.lba else f.lba
+            out += KeyRange(f.lba, f.lba + (f.size + 2047) / 2048, key)
+        }
+        return out.sortedBy { it.start }
     }
 
     private fun mergeExtents(list: List<Extent>): List<Extent> {
@@ -234,7 +311,7 @@ object DiscParser {
         return out
     }
 
-    private class Pgc(val number: Int, val durationMs: Long, val cells: List<Pair<Long, Long>>)
+    private class Pgc(val number: Int, val durationMs: Long, val cells: List<Pair<Long, Long>>, val chapters: List<Chapter>)
     private class IfoInfo(val durationMs: Long, val audio: List<String>, val subs: List<String>, val vobOffset: Long, val pgcs: List<Pgc>)
 
     private fun parseIfo(e: Entry): IfoInfo {
@@ -275,11 +352,19 @@ object DiscParser {
                 if (pgc + 0xEC > d.size) continue
                 val dur = bcdTime(d, pgc + 4)
                 best = maxOf(best, dur)
+                val nPrograms = d[pgc + 2].toInt() and 0xFF
                 val nCells = d[pgc + 3].toInt() and 0xFF
                 val cellOff = u16be(d, pgc + 0xE8)
+                val progOff = u16be(d, pgc + 0xE6)
                 val cells = ArrayList<Pair<Long, Long>>()
+                // Per cell (1-based): time and stream bytes before it, counting only the cells that are played.
+                val timeBefore = LongArray(nCells + 2)
+                val bytesBefore = LongArray(nCells + 2)
+                var tAcc = 0L
+                var bAcc = 0L
                 if (cellOff > 0) {
                     for (c in 0 until nCells) {
+                        timeBefore[c + 1] = tAcc; bytesBefore[c + 1] = bAcc
                         val b = pgc + cellOff + c * 24
                         if (b + 24 > d.size) break
                         val cat = d[b].toInt() and 0xFF
@@ -288,10 +373,24 @@ object DiscParser {
                         if (blockType == 1 && blockMode >= 2) continue // other camera angles
                         val first = u32be(d, b + 8)
                         val last = u32be(d, b + 20)
-                        if (last >= first) cells += first to (last - first + 1)
+                        if (last >= first) {
+                            cells += first to (last - first + 1)
+                            tAcc += bcdTime(d, b + 4)
+                            bAcc += (last - first + 1) * 2048
+                        }
+                    }
+                    timeBefore[nCells + 1] = tAcc; bytesBefore[nCells + 1] = bAcc
+                }
+                val chapters = ArrayList<Chapter>()
+                if (progOff > 0 && nPrograms > 1) {
+                    for (pi in 0 until nPrograms) {
+                        if (pgc + progOff + pi >= d.size) break
+                        val entry = (d[pgc + progOff + pi].toInt() and 0xFF).coerceIn(1, nCells + 1)
+                        val ch = Chapter(chapters.size + 1, timeBefore[entry], bytesBefore[entry])
+                        if (chapters.none { it.byteOffset == ch.byteOffset }) chapters += ch
                     }
                 }
-                if (cells.isNotEmpty()) pgcs += Pgc(i + 1, dur, cells)
+                if (cells.isNotEmpty()) pgcs += Pgc(i + 1, dur, cells, if (chapters.size >= 2) chapters else emptyList())
             }
         }
         return IfoInfo(best, audio, subs, u32be(d, 0xC4), pgcs)

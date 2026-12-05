@@ -136,6 +136,13 @@ object MovieLookup {
         return BitmapFactory.decodeFile(f.absolutePath)
     }
 
+    /** The poster only if it was downloaded before (no network: safe on the UI thread). */
+    fun cachedPoster(c: Context, url: String): Bitmap? {
+        if (url.isBlank()) return null
+        val f = File(c.cacheDir, "poster_${url.hashCode()}.jpg")
+        return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    }
+
     private fun getJson(url: String): JSONObject? =
         getBytes(url)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() }
 

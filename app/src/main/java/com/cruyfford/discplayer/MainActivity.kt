@@ -86,6 +86,18 @@ class MainActivity : Activity() {
     private lateinit var regionButton: TextView
     private lateinit var extrasHeader: TextView
     private lateinit var extrasRow: LinearLayout
+    private lateinit var menuButton: TextView
+    private lateinit var canvas: FrameLayout
+    private lateinit var libraryHeader: TextView
+    private lateinit var libraryScroll: HorizontalScrollView
+    private lateinit var libraryRow: LinearLayout
+    private lateinit var saver: FrameLayout
+    private lateinit var saverImage: ImageView
+    private lateinit var saverTitle: TextView
+    private lateinit var saverClock: TextView
+    private var resumed = false
+    private val idleSaver = Runnable { if (resumed && !isFinishing) startSaver() }
+    private var currentPosterUrl = ""
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -131,13 +143,86 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         clockTick.run()
-        if (heroPanel.visibility == View.VISIBLE) refreshCards()
+        if (heroPanel.visibility == View.VISIBLE) refreshCards() else refreshLibrary()
+        poke()
     }
 
     override fun onPause() {
+        resumed = false
         handler.removeCallbacks(clockTick)
+        handler.removeCallbacks(idleSaver)
+        stopSaver()
         super.onPause()
+    }
+
+    // ------------------------------------------------------------ screensaver
+
+    /** Any remote key: restart the idle timer; hides the screensaver if it is showing. */
+    private fun poke() {
+        handler.removeCallbacks(idleSaver)
+        handler.postDelayed(idleSaver, 3 * 60_000L)
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (::saver.isInitialized && saver.visibility == View.VISIBLE) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) { stopSaver(); poke() }
+            return true
+        }
+        poke()
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun saverPictures(): List<Bitmap> {
+        val list = ArrayList<Bitmap>()
+        (DiscSession.backdrop ?: posterBmp)?.let { list += it }
+        if (list.isEmpty()) Library.list(this).take(8).forEach { e ->
+            runCatching { MovieLookup.cachedPoster(this, e.posterUrl) }.getOrNull()?.let { list += it }
+        }
+        return list
+    }
+
+    private var saverIndex = 0
+
+    private fun startSaver() {
+        val pics = saverPictures()
+        saverTitle.text = when {
+            heroPanel.visibility == View.VISIBLE -> arTitle.text
+            else -> "DiscPlayer-TV"
+        }
+        saverClock.text = clock.text
+        saver.alpha = 0f
+        saver.visibility = View.VISIBLE
+        saver.animate().alpha(1f).setDuration(1500).start()
+        saverIndex = 0
+        saverImage.setImageBitmap(pics.firstOrNull())
+        if (pics.isEmpty()) saverImage.setImageResource(R.drawable.banner)
+        saverImage.scaleType = if (pics.isEmpty()) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+        drift(true, pics)
+    }
+
+    private fun drift(out: Boolean, pics: List<Bitmap>) {
+        if (saver.visibility != View.VISIBLE) return
+        saverClock.text = clock.text
+        saverImage.animate().scaleX(if (out) 1.18f else 1.03f).scaleY(if (out) 1.18f else 1.03f)
+            .translationX(if (out) -dp(50).toFloat() else dp(40).toFloat()).translationY(if (out) dp(10).toFloat() else -dp(10).toFloat())
+            .setDuration(22_000).withEndAction {
+                if (pics.size > 1 && !out) {
+                    saverIndex = (saverIndex + 1) % pics.size
+                    saverImage.animate().alpha(0f).setDuration(800).withEndAction {
+                        saverImage.setImageBitmap(pics[saverIndex])
+                        saverImage.animate().alpha(0.9f).setDuration(800).start()
+                        drift(!out, pics)
+                    }.start()
+                } else drift(!out, pics)
+            }.start()
+    }
+
+    private fun stopSaver() {
+        if (!::saver.isInitialized || saver.visibility != View.VISIBLE) return
+        saverImage.animate().cancel()
+        saver.visibility = View.GONE
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -222,7 +307,7 @@ class MainActivity : Activity() {
         val root = FrameLayout(c).apply {
             setBackgroundColor(0xFF09131F.toInt()); layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        val canvas = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false }
+        canvas = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false }
         root.addView(canvas, FrameLayout.LayoutParams(px(1536), px(864), Gravity.CENTER))
         bgImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         put(canvas, bgImage, 440, 0, 1096, 680)
@@ -298,6 +383,8 @@ class MainActivity : Activity() {
         put(hero, continueButton, 1001, 435, 213, 62)
         put(hero, playButton, 1229, 435, 239, 62)
         put(hero, regionButton, 1115, 283, 353, 43)
+        menuButton = action("قائمة القرص  ☰", 20) { playDiscMenu() }.apply { visibility = View.GONE }
+        put(hero, menuButton, 884, 283, 216, 43)
 
         val subtitleBar = FrameLayout(c).apply {
             background = GradientDrawable().apply { setColor(0xB51B2834.toInt()); cornerRadius = px(12).toFloat(); setStroke(px(1), 0xFF64717E.toInt()) }
@@ -331,36 +418,130 @@ class MainActivity : Activity() {
         put(header, clock, 1375, 20, 130, 42)
         regionChip = sized(Ui.text(c, "", 12f), 15).apply { visibility = View.GONE; gravity = Gravity.CENTER }
         put(header, regionChip, 440, 26, 470, 30)
+
+        // "شوهد مؤخراً": discs played before, shown while no disc is in the drive.
+        libraryHeader = sized(Ui.text(c, "شوهد مؤخراً  ⟲", 17f, Ui.TEXT, true), 26).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        put(canvas, libraryHeader, 78, 610, 1390, 44)
+        libraryScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; clipChildren = false; layoutDirection = View.LAYOUT_DIRECTION_LTR; visibility = View.GONE }
+        libraryRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(5), px(8), px(5), px(8)); clipChildren = false }
+        libraryScroll.addView(libraryRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        put(canvas, libraryScroll, 76, 656, 1390, 190)
+
+        // Screensaver after 3 minutes without a key press.
+        saver = FrameLayout(c).apply { setBackgroundColor(0xFF000000.toInt()); visibility = View.GONE; elevation = dp(40).toFloat() }
+        saverImage = ImageView(c).apply { alpha = 0.9f }
+        saver.addView(saverImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        saver.addView(View(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE6000000.toInt(), 0x00000000))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, dp(320), Gravity.BOTTOM))
+        val saverTexts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(64), 0, dp(64), dp(48)) }
+        saverClock = Ui.text(c, "", 54f, Ui.TEXT, true).apply { textDirection = View.TEXT_DIRECTION_LTR }
+        saverTitle = Ui.text(c, "", 24f, 0xFFD5DBE8.toInt(), true)
+        saverTexts.addView(saverClock)
+        saverTexts.addView(saverTitle)
+        saver.addView(saverTexts, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(saver, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
     }
 
     private fun showPremiumSettings() {
-        val labels = arrayOf("اسم الفيلم", "ضبط منطقة DVD", "إخراج القرص", "إعادة الفحص", "تشخيص القارئ", "مفتاح صور TMDB")
-        AlertDialog.Builder(this).setTitle("الإعدادات").setItems(labels) { _, i ->
-            when (i) {
-                0 -> askName()
-                1 -> askRegion()
-                2 -> eject()
-                3 -> rescan()
-                4 -> startActivity(Intent(this, DiagActivity::class.java))
-                5 -> {
-                    val input = EditText(this).apply { setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-                    AlertDialog.Builder(this).setTitle("مفتاح TMDB API v3 (اختياري)").setView(input)
-                        .setPositiveButton("حفظ") { _, _ -> getSharedPreferences("artwork", 0).edit().putString("tmdb", input.text.toString().trim()).apply(); if (currentTitleName.isNotBlank()) lookup(currentTitleName) }
-                        .setNegativeButton("إلغاء", null).show()
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        if (DiscSession.mediaKind == "DVD-Video" && DiscSession.titles.isNotEmpty()) items += "📀  قائمة القرص الأصلية" to { playDiscMenu() }
+        if (DiscSession.titles.isNotEmpty() && DiscSession.scsi != null) items += "💾  نسخ القرص إلى فلاشة / هارديسك" to { askRip() }
+        if (DiscSession.mediaKind != "Audio CD") items += "✎  اسم الفيلم" to { askName() }
+        items += "🌍  ضبط منطقة DVD" to { askRegion() }
+        items += "⏏  إخراج القرص" to { eject() }
+        items += "↻  إعادة الفحص" to { rescan() }
+        items += "🩺  تشخيص القارئ" to { startActivity(Intent(this, DiagActivity::class.java)) }
+        items += "🔑  مفتاح صور TMDB (اختياري)" to { askKey("tmdb", "مفتاح TMDB API v3 (اختياري)") { if (currentTitleName.isNotBlank()) lookup(currentTitleName) } }
+        items += "🔑  مفتاح OpenSubtitles.com (اختياري)" to { askKey("opensubtitles", "مفتاح OpenSubtitles.com API (مجاني من opensubtitles.com/consumers)") {} }
+        if (Library.list(this).isNotEmpty()) items += "🗑  مسح سجل «شوهد مؤخراً»" to {
+            Library.list(this).forEach { Library.remove(this, it.label) }; refreshLibrary()
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("الإعدادات")
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+    }
+
+    private fun askKey(pref: String, title: String, then: () -> Unit) {
+        val input = EditText(this).apply {
+            setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(getSharedPreferences("artwork", 0).getString(pref, ""))
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title).setView(input)
+            .setPositiveButton("حفظ") { _, _ -> getSharedPreferences("artwork", 0).edit().putString(pref, input.text.toString().trim()).apply(); then() }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    // ------------------------------------------------------------ DVD menu / copy
+
+    private fun playDiscMenu() {
+        if (!DiscImage.supported) { Toast.makeText(this, "قائمة القرص تحتاج أندرويد 8 أو أحدث", Toast.LENGTH_LONG).show(); return }
+        if (DiscSession.keyRanges.isEmpty()) { Toast.makeText(this, "هذا القرص ما فيه قائمة DVD", Toast.LENGTH_LONG).show(); return }
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_MENU, true))
+    }
+
+    private fun askRip() {
+        val modes = ArrayList<Pair<String, String>>()
+        when {
+            DiscSession.mediaKind == "DVD-Video" -> {
+                modes += "القرص كامل (ISO) — مع القوائم والإضافات، %.1f GB".f(DiscSession.volumeSectors * 2048 / 1e9) to RipActivity.MODE_ISO
+                mainTitle()?.let { modes += "الفيلم الرئيسي فقط (MPG) — %.1f GB، كل الأصوات والترجمات".f(it.sizeBytes / 1e9) to RipActivity.MODE_MAIN }
+                if (DiscSession.titles.size > 1) modes += "كل العناوين (ملف MPG لكل عنوان)" to RipActivity.MODE_ALL
+            }
+            DiscSession.titles.any { it.audioCd } -> modes += "كل المقاطع (WAV بجودة القرص)" to RipActivity.MODE_ALL
+            else -> modes += "كل الملفات" to RipActivity.MODE_ALL
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("وش تبي تنسخ؟")
+            .setItems(modes.map { it.first }.toTypedArray()) { _, i -> askRipDestination(modes[i].second) }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private var pendingRipMode = ""
+
+    private fun askRipDestination(mode: String) {
+        val dests = RipActivity.destinations(this)
+        val labels = dests.map { it.first }.toMutableList()
+        val canPick = RipActivity.canPickFolder(this)
+        if (canPick) labels += "📁  اختيار مجلد آخر…"
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("وين تبي تحفظ النسخة؟")
+            .setItems(labels.toTypedArray()) { _, i ->
+                if (i < dests.size) {
+                    if (i > 0 || dests.size == 1) Toast.makeText(this, "تنحفظ في Android/data/${packageName}/files/DiscPlayer\nانقلها لمكان ثاني قبل حذف التطبيق", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(this, RipActivity::class.java).putExtra(RipActivity.MODE, mode).putExtra(RipActivity.DEST_PATH, dests[i].second))
+                } else {
+                    pendingRipMode = mode
+                    runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 41) }
+                        .onFailure { Toast.makeText(this, "اختيار المجلد غير متاح على هذا الجهاز", Toast.LENGTH_LONG).show() }
                 }
             }
-        }.show()
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode == 41 && resultCode == RESULT_OK && uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            startActivity(Intent(this, RipActivity::class.java).putExtra(RipActivity.MODE, pendingRipMode).putExtra(RipActivity.DEST_TREE, uri.toString()))
+        }
     }
     private fun searchOnlineSubtitles() {
-        val uri = android.net.Uri.parse("https://www.opensubtitles.com/").buildUpon().appendQueryParameter("query", currentTitleName.ifBlank { movieTitle.text.toString() }).build()
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }.onFailure {
-            Toast.makeText(this, "لا يوجد متصفح. ابحث عن الفيلم في OpenSubtitles.com", Toast.LENGTH_LONG).show()
-        }
+        val main = mainTitle() ?: return
+        val query = if (main.isFile) main.displayName else currentTitleName.ifBlank { movieTitle.text.toString() }
+        val langs = arrayOf("ترجمة عربية", "ترجمة إنجليزية")
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("تحميل ترجمة لـ «$query»")
+            .setItems(langs) { _, i ->
+                OnlineSubs.pick(this, query, if (i == 0) "ar" else "en", main) {
+                    Toast.makeText(this, "تم ✓ الترجمة بتشتغل تلقائياً مع الفيلم", Toast.LENGTH_LONG).show()
+                    renderSubtitleChoices(main)
+                }
+            }.setNegativeButton("إلغاء", null).show()
     }
     private fun renderSubtitleChoices(t: DiscTitle) {
         subtitleRow.removeAllViews()
-        val langs = listOf("إيقاف") + t.subs.map { it.substringBefore(" ·") }.distinct()
+        val langs = listOf("إيقاف") + t.subs.map { it.substringBefore(" ·") }.distinct() +
+            (if (OnlineSubs.saved(this, t) != null) listOf("المحمّلة") else emptyList())
         if (subtitleLanguage !in langs) subtitleLanguage = if ("العربية" in langs) "العربية" else "إيقاف"
         langs.forEach { lang ->
             val button = action(if (lang == subtitleLanguage) "$lang ✓" else lang, 20, lang == subtitleLanguage) {
@@ -386,6 +567,64 @@ class MainActivity : Activity() {
         spinner.visibility = if (busy) View.VISIBLE else View.GONE
         statusEject.visibility = if (DiscSession.scsi != null) View.VISIBLE else View.GONE
         updateDriveChip()
+        refreshLibrary()
+    }
+
+    // ------------------------------------------------------------ library
+
+    private fun refreshLibrary() {
+        if (!::libraryRow.isInitialized) return
+        val items = if (statusPanel.visibility == View.VISIBLE) Library.list(this) else emptyList()
+        val show = items.isNotEmpty()
+        libraryHeader.visibility = if (show) View.VISIBLE else View.GONE
+        libraryScroll.visibility = if (show) View.VISIBLE else View.GONE
+        (statusPanel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val want = if (show) px(250) else 0
+            if (lp.bottomMargin != want) { lp.bottomMargin = want; statusPanel.layoutParams = lp }
+        }
+        statusIcon.textSize = if (show) 52f else 76f
+        libraryRow.removeAllViews()
+        items.forEach { libraryRow.addView(libraryCard(it)) }
+    }
+
+    private fun libraryCard(e: Library.Entry): View {
+        val card = FrameLayout(this).apply {
+            glass(this)
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(e.title)
+                    .setMessage("أدخل القرص في القارئ للمتابعة" + if (e.progress in 0.02f..0.97f) " من ${(e.progress * 100).toInt()}٪." else ".")
+                    .setPositiveButton("حسناً", null)
+                    .setNeutralButton("إزالة من السجل") { _, _ -> Library.remove(this@MainActivity, e.label); refreshLibrary() }
+                    .show()
+            }
+        }
+        val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.85f }
+        card.addView(img, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (e.posterUrl.isNotBlank()) net.execute {
+            val b = runCatching { MovieLookup.poster(this, e.posterUrl) }.getOrNull()
+            if (b != null) runOnUiThread { img.setImageBitmap(b) }
+        } else card.addView(sized(Ui.text(this, if (e.kind == "Audio CD") "🎵" else "💿", 40f), 46).apply { gravity = Gravity.CENTER },
+            FrameLayout.LayoutParams(MATCH_PARENT, px(110)))
+        card.addView(View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF00A0E1A.toInt(), 0x200A0E1A))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.BOTTOM; setPadding(px(14), px(10), px(14), px(14)) }
+        texts.addView(sized(Ui.text(this, e.title, 18f, bold = true), 19).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        val ago = (System.currentTimeMillis() - e.lastPlayed) / 86_400_000L
+        texts.addView(sized(Ui.text(this, when { ago <= 0 -> "اليوم"; ago == 1L -> "أمس"; else -> "قبل $ago يوم" }, 13f, 0xFFC9D1E3.toInt()), 15))
+        card.addView(texts, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (e.progress in 0.02f..0.97f) {
+            card.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000; progress = (e.progress * 1000).toInt()
+                progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }, FrameLayout.LayoutParams(MATCH_PARENT, px(6), Gravity.BOTTOM))
+        }
+        card.layoutParams = LinearLayout.LayoutParams(px(250), px(170)).apply { marginEnd = px(15) }
+        return card
     }
 
     private fun updateDriveChip() {
@@ -409,6 +648,8 @@ class MainActivity : Activity() {
         statusPanel.visibility = View.GONE
         heroPanel.visibility = View.VISIBLE
         updateDriveChip()
+        refreshLibrary()
+        menuButton.visibility = if (DiscSession.mediaKind == "DVD-Video" && DiscImage.supported && DiscSession.keyRanges.isNotEmpty()) View.VISIBLE else View.GONE
 
         discTypeChip.text = DiscSession.mediaKind
         val label = DiscSession.label
@@ -447,7 +688,52 @@ class MainActivity : Activity() {
         refreshCards()
 
         (if (DiscSession.regionProblem) regionButton else playButton).requestFocus()
+        if (!intent.getBooleanExtra("demo", false))
+            Library.update(this, label, title = if (main.isFile && !main.audioCd) label.replace('_', ' ') else movieTitle.text.toString(), kind = DiscSession.mediaKind)
+        DiscSession.displayTitle = if (DiscSession.mediaKind == "Audio CD") "" else movieTitle.text.toString()
         if (name != null) lookup(name)
+        if (DiscSession.mediaKind == "Audio CD") lookupAlbum()
+    }
+
+    /** Audio CD: album, artist, track names and cover from MusicBrainz. */
+    private fun lookupAlbum() {
+        val toc = DiscSession.cdToc
+        if (toc.isEmpty()) return
+        val gen = ++lookupGen
+        net.execute {
+            val album = runCatching { MusicBrainz.lookup(toc) }.onFailure { DLog.add("musicbrainz: $it") }.getOrNull()
+            DLog.add("musicbrainz -> ${album?.title ?: "not found"}")
+            val cover = album?.coverUrl?.takeIf { it.isNotBlank() }?.let { runCatching { MovieLookup.poster(this, it) }.getOrNull() }
+            runOnUiThread {
+                if (gen != lookupGen || destroyed || album == null) return@runOnUiThread
+                val tracks = DiscSession.titles.filter { it.audioCd }
+                tracks.forEachIndexed { i, t -> album.tracks.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { t.trackName = it } }
+                DiscSession.displayTitle = album.title
+                DiscSession.artist = album.artist
+                arTitle.text = album.title
+                movieTitle.text = album.artist
+                currentTitleName = album.title
+                plot.text = tracks.take(6).joinToString("  ·  ") { "${it.id}. ${it.displayName}" } + if (tracks.size > 6) "  …" else ""
+                metaRow.removeAllViews()
+                listOfNotNull(album.year.takeIf { it.isNotBlank() }, "${tracks.size} مقطع",
+                    "⏱ ${Ui.formatTime(tracks.sumOf { it.durationMs })}").forEach {
+                    metaRow.addView(sized(chip(it), 21), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = px(12) })
+                }
+                if (cover != null) {
+                    posterBmp = cover
+                    DiscSession.poster = cover
+                    DiscSession.backdrop = cover
+                    posterHolder.visibility = View.GONE
+                    poster.scaleType = ImageView.ScaleType.CENTER_CROP
+                    poster.setImageBitmap(cover)
+                    poster.animate().alpha(1f).setDuration(500).start()
+                    bgImage.setImageBitmap(cover)
+                    bgImage.animate().alpha(0.6f).setDuration(800).start()
+                }
+                refreshCards()
+                Library.update(this, DiscSession.label, title = "${album.title} — ${album.artist}", kind = "Audio CD", posterUrl = album.coverUrl)
+            }
+        }
     }
 
     private fun fillMeta(t: DiscTitle, m: MovieInfo?) {
@@ -476,6 +762,9 @@ class MainActivity : Activity() {
                 if (m != null) {
                     movieTitle.text = m.title
                     currentTitleName = m.title
+                    DiscSession.displayTitle = m.arabicTitle.ifBlank { m.title }
+                    if (!intent.getBooleanExtra("demo", false))
+                        Library.update(this, DiscSession.label, title = m.arabicTitle.ifBlank { m.title }, posterUrl = m.posterUrl)
                     arTitle.text = m.arabicTitle.ifBlank { m.title }
                     arTitle.visibility = View.VISIBLE
                     plot.text = m.plot
@@ -488,6 +777,8 @@ class MainActivity : Activity() {
                     posterHolder.visibility = View.GONE
                     poster.setImageBitmap(bmp)
                     poster.animate().alpha(1f).setDuration(500).start()
+                    DiscSession.poster = bmp
+                    DiscSession.backdrop = blur
                     bgImage.setImageBitmap(blur)
                     bgImage.animate().alpha(0.85f).setDuration(800).start()
                 }
@@ -672,13 +963,16 @@ class MainActivity : Activity() {
             return
         }
         if (scan == null || scan.kind != "DVD-Video") {
+            val toc = runCatching { s.tocEntries() }.getOrDefault(emptyList())
             val tracks = runCatching { s.audioTracks() }.getOrDefault(emptyList())
             if (tracks.isNotEmpty()) {
                 if (destroyed || gen != generation) return
-                DiscSession.loadFiles("Audio CD", "Audio CD", tracks.map { (n, extent) ->
+                val cdLabel = MusicBrainz.discId(toc)?.let { "AUDIO_CD_" + it.take(8).uppercase() } ?: "AUDIO_CD"
+                DiscSession.loadFiles("Audio CD", cdLabel, tracks.map { (n, extent) ->
                     DiscTitle(0, listOf(extent), extent.sectors * 1000 / 75, emptyList(), emptyList(),
                         fileName = "المقطع $n.wav", audioCd = true)
                 })
+                DiscSession.cdToc = toc
                 showTitles()
                 return
             }

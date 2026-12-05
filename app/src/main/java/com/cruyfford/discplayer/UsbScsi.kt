@@ -230,7 +230,8 @@ class UsbScsi private constructor(
         return if (command(cdb, out, 0, count * 2352, DIR_IN) == OK) count else -1
     }
 
-    fun audioTracks(): List<Pair<Int, Extent>> {
+    /** Raw TOC: (track number, control bits, start LBA); track 0xAA is the lead-out. */
+    fun tocEntries(): List<Triple<Int, Int, Long>> {
         val b = ByteArray(804)
         val c = byteArrayOf(0x43, 0, 0, 0, 0, 0, 0, (b.size ushr 8).toByte(), b.size.toByte(), 0)
         if (command(c, b, 0, b.size, DIR_IN) != OK) return emptyList()
@@ -240,6 +241,11 @@ class UsbScsi private constructor(
             val lba = (0..3).fold(0L) { v, j -> (v shl 8) or (b[i+4+j].toLong() and 255) }
             tracks.add(Triple(b[i+2].toInt() and 255, b[i+1].toInt() and 4, lba))
         }
+        return tracks
+    }
+
+    fun audioTracks(): List<Pair<Int, Extent>> {
+        val tracks = tocEntries()
         return tracks.zipWithNext().mapNotNull { (a, z) -> if (a.first in 1..99 && a.second == 0 && z.third > a.third) a.first to Extent(a.third, z.third-a.third) else null }
     }
 

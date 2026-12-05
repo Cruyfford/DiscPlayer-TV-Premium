@@ -4,7 +4,7 @@ import android.content.Context
 
 /** Remembers where each title of each disc was stopped. */
 object Resume {
-    private fun key(t: DiscTitle) = "${DiscSession.label}#${t.vts}.${t.pgc}.${t.extents.first().lba}"
+    fun key(t: DiscTitle) = "${DiscSession.label}#${t.vts}.${t.pgc}.${t.extents.first().lba}"
 
     fun get(c: Context, t: DiscTitle): Long = c.getSharedPreferences("resume", 0).getLong(key(t), 0)
 

@@ -17,6 +17,8 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -25,12 +27,23 @@ import android.widget.Toast
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 
-/** Netflix-style player: big centre controls, seek bar, side panel for audio, subtitles and picture. */
+/**
+ * Netflix-style player: big centre controls, seek bar, side panel for audio, subtitles, picture,
+ * chapters and playback options. Also plays the real DVD menus (menu mode), auto-plays the next
+ * episode with a countdown, skips intros, and has a sleep timer and night audio mode.
+ */
 class PlayerActivity : Activity() {
 
-    companion object { const val EXTRA_VTS = "vts" }
+    companion object {
+        const val EXTRA_VTS = "vts"
+        /** Play the whole disc with its own menus (VLC dvdnav on a decrypted disc image). */
+        const val EXTRA_MENU = "menu"
+        const val EXTRA_START_AT = "start_at"
+        private const val SAVER_DELAY = 3 * 60_000L
+    }
 
     private lateinit var libVlc: LibVLC
     private lateinit var player: MediaPlayer
@@ -46,16 +59,41 @@ class PlayerActivity : Activity() {
     private lateinit var panel: LinearLayout
     private lateinit var panelTabs: LinearLayout
     private lateinit var panelBody: LinearLayout
-    private var panelTab = 0
+    private var panelTab = "audio"
     private lateinit var loading: LinearLayout
     private lateinit var loadingStats: TextView
     private lateinit var loadingLog: TextView
+    private lateinit var skipBtn: TextView
+    private lateinit var nextCard: LinearLayout
+    private lateinit var nextCardTitle: TextView
+    private lateinit var nextPlayNow: TextView
+    private lateinit var saver: FrameLayout
+    private lateinit var saverImage: ImageView
     private val startedAt = System.currentTimeMillis()
+
+    private var menuMode = false
+    private var rate = 1f
+    private var introSkipped = false
+    private var learnIntroUntil = 0L
+    private var nextShown = false
+    private var nextCancelled = false
+    private var countdown = 0
+    private var externalSubs = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideOverlay = Runnable {
         if (panel.visibility == View.VISIBLE || !player.isPlaying) return@Runnable
         overlay.animate().alpha(0f).setDuration(250).withEndAction { overlay.visibility = View.GONE }.start()
+    }
+    private val showSaver = Runnable { if (!player.isPlaying && panel.visibility != View.VISIBLE) startSaver() }
+    private val countdownTick = object : Runnable {
+        override fun run() {
+            if (nextCard.visibility != View.VISIBLE) return
+            if (countdown <= 0) { nextTitle()?.let { openTitle(it) }; return }
+            nextPlayNow.text = "▶  شغّل الآن ($countdown)"
+            countdown--
+            handler.postDelayed(this, 1000)
+        }
     }
     private val ticker = object : Runnable {
         override fun run() {
@@ -70,7 +108,10 @@ class PlayerActivity : Activity() {
                     .show()
                 return
             }
-            updateProgress(); updateLoading(); handler.postDelayed(this, 500)
+            val sleep = DiscSession.sleepAt
+            if (sleep > 0 && System.currentTimeMillis() >= sleep) { sleepNow(); return }
+            updateProgress(); updateLoading(); updateSkipIntro(); updateNextEpisode()
+            handler.postDelayed(this, 500)
         }
     }
     private var autoSubsDone = false
@@ -84,30 +125,39 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        menuMode = intent.getBooleanExtra(EXTRA_MENU, false)
         val id = intent.getIntExtra(EXTRA_VTS, -1)
-        val t = DiscSession.titles.firstOrNull { it.id == id }
+        val t = DiscSession.titles.firstOrNull { it.id == id } ?: if (menuMode) DiscSession.titles.firstOrNull() else null
         demoUrl = intent.getStringExtra("url")
-        if (t == null || (DiscSession.server == null && demoUrl == null)) { finish(); return }
+        if (t == null || (DiscSession.server == null && demoUrl == null && !menuMode)) { finish(); return }
         title = t
         prefs = getSharedPreferences("player", 0)
-        resumeAt = if (intent.getBooleanExtra("restart", false)) 0L else Resume.get(this, t)
+        resumeAt = when {
+            menuMode -> 0L
+            intent.hasExtra(EXTRA_START_AT) -> intent.getLongExtra(EXTRA_START_AT, 0)
+            intent.getBooleanExtra("restart", false) -> 0L
+            else -> Resume.get(this, t)
+        }
         Ui.fullscreen(window)
 
         val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
         val videoLayout = VLCVideoLayout(this)
         root.addView(videoLayout, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (title.audioCd && !menuMode) buildAlbumArt(root)
         buildLoading(root)
         buildOverlay(root)
+        buildSkipAndNext(root)
         buildPanel(root)
+        buildSaver(root)
         setContentView(root)
 
         DLog.bytesServed = 0
         DLog.readErrors = 0
         DiscSession.playError = null
         DiscSession.scsi?.consecutiveSkips = 0
-        DLog.add("player: #${t.id} VTS ${t.vts} PGC ${t.pgc}, ${t.extents.size} ranges, ${t.totalSectors} sectors, key @${t.keyStart}")
+        DLog.add(if (menuMode) "player: DVD menu mode" else "player: #${t.id} VTS ${t.vts} PGC ${t.pgc}, ${t.extents.size} ranges, ${t.totalSectors} sectors, key @${t.keyStart}")
 
-        libVlc = LibVLC(this, arrayListOf("--network-caching=3000", "--http-reconnect", "--audio-time-stretch"))
+        libVlc = LibVLC(this, vlcOptions())
         player = MediaPlayer(libVlc)
         player.attachViews(videoLayout, null, true, false)
         player.setEventListener { e ->
@@ -115,43 +165,81 @@ class PlayerActivity : Activity() {
                 MediaPlayer.Event.Playing -> {
                     loading.visibility = View.GONE
                     playBtn.text = "❚❚"
+                    handler.removeCallbacks(showSaver)
+                    stopSaver()
                     applyLiveSettings()
                     if (resumeAt > 0) {
                         val at = resumeAt; resumeAt = 0
-                        if (player.length > 0) player.setTime(at)
-                        else if (title.durationMs > 0) player.position = at.toFloat() / title.durationMs
+                        seekTo(at)
                     }
-                    if (!autoSubsDone) { autoSubsDone = true; handler.postDelayed({ autoSelectArabic() }, 2500) }
+                    if (!autoSubsDone) {
+                        autoSubsDone = true
+                        val off = intent.getStringExtra("subtitle_language") == "إيقاف"
+                        if (!menuMode && !off) OnlineSubs.saved(this, title)?.let { f ->
+                            externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+                            DLog.add("subtitle file loaded: ${f.name} ($externalSubs)")
+                        }
+                        handler.postDelayed({ autoSelectArabic() }, 2500)
+                    }
                     scheduleHide()
                 }
-                MediaPlayer.Event.Paused -> { playBtn.text = "▶"; showOverlay(false) }
+                MediaPlayer.Event.Paused -> {
+                    playBtn.text = "▶"; showOverlay(false)
+                    handler.removeCallbacks(showSaver); handler.postDelayed(showSaver, SAVER_DELAY)
+                }
                 MediaPlayer.Event.Buffering -> loading.visibility = if (e.buffering < 100f) View.VISIBLE else View.GONE
                 MediaPlayer.Event.EndReached -> {
                     ended = true
-                    Resume.save(this, title, 0, 0)
-                    nextTitle()?.let { openTitle(it) } ?: finish()
+                    if (!menuMode) Resume.save(this, title, 0, 0)
+                    if (DiscSession.sleepAt == -1L) { sleepNow(); return@setEventListener }
+                    val next = if (menuMode) null else nextTitle()
+                    if (next != null) openTitle(next) else finish()
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     DLog.add("VLC: EncounteredError")
-                    Toast.makeText(this, "تعذّر تشغيل الفيلم", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, if (menuMode) "تعذّر فتح قائمة القرص، شغّل الفيلم مباشرة" else "تعذّر تشغيل الفيلم", Toast.LENGTH_LONG).show()
                     finish()
                 }
             }
         }
-        startMedia()
-        showOverlay(true)
+        if (!startMedia()) {
+            Toast.makeText(this, "قائمة القرص تحتاج أندرويد 8 أو أحدث", Toast.LENGTH_LONG).show()
+            finish(); return
+        }
+        if (!menuMode) showOverlay(true) else overlay.visibility = View.GONE
         handler.post(ticker)
     }
 
     // ------------------------------------------------------------- media
 
+    /** Options that need a new LibVLC: subtitle look and night audio mode. */
+    private fun vlcOptions(): ArrayList<String> {
+        val o = arrayListOf("--network-caching=3000", "--http-reconnect", "--audio-time-stretch")
+        o += "--freetype-rel-fontsize=" + listOf(20, 16, 12, 9)[prefs.getInt("sub_size", 1).coerceIn(0, 3)]
+        o += "--freetype-color=" + listOf(0xFFFFFF, 0xFFE34D, 0x7FE8FF)[prefs.getInt("sub_color", 0).coerceIn(0, 2)]
+        if (prefs.getBoolean("sub_bg", false)) {
+            o += "--freetype-background-opacity=170"; o += "--freetype-background-color=0"; o += "--freetype-outline-thickness=0"
+        } else o += "--freetype-outline-thickness=4"
+        if (prefs.getBoolean("sub_bold", true)) o += "--freetype-bold"
+        if (prefs.getBoolean("night", false)) {
+            o += "--audio-filter=compressor"
+            o += listOf("--compressor-rms-peak=0.2", "--compressor-attack=25", "--compressor-release=100",
+                "--compressor-threshold=-24", "--compressor-ratio=8", "--compressor-knee=2.5", "--compressor-makeup-gain=12")
+        }
+        return o
+    }
+
     private fun filtersOn() = prefs.getInt("sharp", 0) > 0 || prefs.getBoolean("color", false) || prefs.getInt("deint", 0) != 0
 
     /** (Re)opens the stream with the picture options that need a restart. */
-    private fun startMedia() {
-        val url = demoUrl ?: DiscSession.server?.urlFor(title) ?: return
-        val media = Media(libVlc, Uri.parse(url)).apply {
-            if (demoUrl == null && !title.isFile) addOption(":demux=ps")
+    private fun startMedia(): Boolean {
+        val uri = when {
+            demoUrl != null -> Uri.parse(demoUrl)
+            menuMode -> DiscImage.open(this)?.let { Uri.parse("dvd://$it") } ?: return false
+            else -> Uri.parse(DiscSession.server?.urlFor(title) ?: return false)
+        }
+        val media = Media(libVlc, uri).apply {
+            if (demoUrl == null && !menuMode && !title.isFile) addOption(":demux=ps")
             when (prefs.getInt("deint", 0)) {
                 1 -> addOption(":deinterlace=0")
                 2 -> { addOption(":deinterlace=1"); addOption(":deinterlace-mode=yadif2x") }
@@ -171,13 +259,25 @@ class PlayerActivity : Activity() {
         player.media = media
         media.release()
         player.play()
+        return true
     }
 
     private fun restartMedia() {
+        if (menuMode) { relaunch(); return }
         resumeAt = currentMs()
         loading.visibility = View.VISIBLE
         player.stop()
         startMedia()
+    }
+
+    /** Recreates the player (needed for subtitle look and night mode), continuing where it was. */
+    private fun relaunch() {
+        val at = currentMs()
+        if (!menuMode && !ended) Resume.save(this, title, at, lengthMs())
+        ended = true
+        startActivity(Intent(intent).putExtra(EXTRA_START_AT, at).putExtra("restart", false))
+        finish()
+        overridePendingTransition(0, 0)
     }
 
     /** Settings that apply instantly. */
@@ -191,6 +291,7 @@ class PlayerActivity : Activity() {
         player.setVolume(prefs.getInt("volume", 100))
         player.setAudioDelay(prefs.getLong("adelay", 0) * 1000)
         player.setSpuDelay(prefs.getLong("sdelay", 0) * 1000)
+        if (player.rate != rate) player.rate = rate
     }
 
     // ---------------------------------------------------------------- UI
@@ -211,12 +312,35 @@ class PlayerActivity : Activity() {
                 isIndeterminate = true
                 indeterminateTintList = ColorStateList.valueOf(0xFFE50914.toInt())
             }, LinearLayout.LayoutParams(dp(64), dp(64)))
-            addView(Ui.text(c, "جاري تحميل الفيلم…", 20f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(6)) },
+            addView(Ui.text(c, if (menuMode) "جاري فتح قائمة القرص…" else "جاري تحميل الفيلم…", 20f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(6)) },
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(loadingStats, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(loadingLog, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
         }
         root.addView(loading, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+    }
+
+    /** Audio CD: album cover and track name instead of a black screen. */
+    private fun buildAlbumArt(root: FrameLayout) {
+        val c = this
+        val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        val img = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.rounded(c, 0xFF161E33.toInt(), 16)
+            clipToOutline = true
+            DiscSession.poster?.let { setImageBitmap(it) }
+        }
+        if (DiscSession.poster == null) box.addView(Ui.text(c, "🎵", 120f).apply { gravity = Gravity.CENTER })
+        else box.addView(img, LinearLayout.LayoutParams(dp(300), dp(300)))
+        box.addView(Ui.text(c, title.displayName, 30f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(24), 0, 0) },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val sub = listOf(DiscSession.artist, DiscSession.displayTitle).filter { it.isNotBlank() }.joinToString("  ·  ")
+        if (sub.isNotBlank()) box.addView(Ui.text(c, sub, 18f, Ui.SUB).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        DiscSession.backdrop?.let { b ->
+            root.addView(ImageView(c).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.25f },
+                FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        root.addView(box, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(120) })
     }
 
     /** Round or pill button that turns white when focused. */
@@ -239,6 +363,8 @@ class PlayerActivity : Activity() {
         setOnClickListener { onClick(); scheduleHide() }
     }
 
+    private fun hasChapters() = menuMode || title.chapters.size >= 2 || title.isFile
+
     private fun buildOverlay(root: FrameLayout) {
         val c = this
         overlay = FrameLayout(c)
@@ -250,8 +376,8 @@ class PlayerActivity : Activity() {
         }, FrameLayout.LayoutParams(MATCH_PARENT, dp(260), Gravity.BOTTOM))
 
         val top = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), dp(28), dp(48), 0) }
-        val label = DiscSession.label.replace('_', ' ')
-        top.addView(Ui.text(c, title.displayName, 26f, bold = true))
+        val label = DiscSession.displayTitle.ifBlank { DiscSession.label.replace('_', ' ') }
+        top.addView(Ui.text(c, if (menuMode) "قائمة القرص" else title.displayName, 26f, bold = true))
         if (label.isNotBlank()) top.addView(Ui.text(c, label, 16f, Ui.SUB))
         overlay.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
 
@@ -297,19 +423,98 @@ class PlayerActivity : Activity() {
         seekRow.addView(timeLeft)
         bottom.addView(seekRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        val actions = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val actions = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(10), dp(8), dp(10)) }
+        val scroller = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; clipChildren = false }
+        scroller.addView(actions)
         fun action(text: String, onClick: () -> Unit) = ctrl(text, 17f, 30, onClick).apply {
             setPadding(dp(26), dp(12), dp(26), dp(12))
         }.also { actions.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(16) }) }
-        action("💬  الصوت والترجمة") { openPanel(0) }
-        action("✨  جودة الصورة") { openPanel(2) }
-        if (DiscSession.titles.count { it.episode > 0 } > 1) action("☰  الحلقات") { openPanel(3) }
-        nextBtn = action("⏭  التالي") { nextTitle()?.let { openTitle(it) } }
+        if (menuMode) action("🏠  قائمة القرص") { goToDiscMenu() }
+        action("💬  الصوت والترجمة") { openPanel("audio") }
+        if (hasChapters()) action("📑  الفصول") { openPanel("chapters") }
+        action("✨  جودة الصورة") { openPanel("picture") }
+        action("⏱  التشغيل") { openPanel("playback") }
+        if (!menuMode && DiscSession.titles.count { it.episode > 0 } > 1) action("☰  الحلقات") { openPanel("episodes") }
+        if (!menuMode && title.audioCd) action("🎵  المقاطع") { openPanel("tracks") }
+        nextBtn = action(if (title.audioCd) "⏭  المقطع التالي" else "⏭  التالي") { nextTitle()?.let { openTitle(it) } }
         nextBtn.visibility = if (nextTitle() != null) View.VISIBLE else View.GONE
-        bottom.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+        bottom.addView(scroller, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         overlay.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
 
         root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    /** "Skip intro" button and the "next episode in 10" card, both bottom corner like streaming apps. */
+    private fun buildSkipAndNext(root: FrameLayout) {
+        val c = this
+        skipBtn = ctrl("⏩  تخطي المقدمة", 19f, 12) { skipIntro() }.apply {
+            setPadding(dp(30), dp(14), dp(30), dp(14))
+            visibility = View.GONE
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), Ui.rounded(context, 0xFFFFFFFF.toInt(), 12))
+                addState(intArrayOf(), Ui.rounded(context, 0xCC1B1B1B.toInt(), 12, 0x88FFFFFF.toInt(), 2))
+            }
+        }
+        root.addView(skipBtn, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+            marginStart = dp(48); bottomMargin = dp(150)
+        })
+
+        nextCard = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(26), dp(20), dp(26), dp(20))
+            background = Ui.rounded(c, 0xEE141414.toInt(), 14, 0x55FFFFFF, 1)
+            visibility = View.GONE
+            elevation = dp(16).toFloat()
+        }
+        nextCard.addView(Ui.text(c, "الحلقة التالية", 15f, Ui.SUB, true))
+        nextCardTitle = Ui.text(c, "", 24f, bold = true)
+        nextCard.addView(nextCardTitle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(14) })
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        nextPlayNow = ctrl("▶  شغّل الآن", 17f, 10) { nextTitle()?.let { openTitle(it) } }.apply { setPadding(dp(22), dp(10), dp(22), dp(10)) }
+        row.addView(nextPlayNow)
+        row.addView(ctrl("إلغاء", 17f, 10) { cancelNextEpisode() }.apply { setPadding(dp(22), dp(10), dp(22), dp(10)) },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(14) })
+        nextCard.addView(row)
+        root.addView(nextCard, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+            marginStart = dp(48); bottomMargin = dp(150)
+        })
+    }
+
+    /** Paused for a while: dimmed artwork that slowly drifts, like a TV screensaver. */
+    private fun buildSaver(root: FrameLayout) {
+        val c = this
+        saver = FrameLayout(c).apply { setBackgroundColor(0xF0000000.toInt()); visibility = View.GONE; elevation = dp(30).toFloat() }
+        saverImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.55f }
+        saver.addView(saverImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        saver.addView(View(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF0000000.toInt(), 0x00000000))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, dp(300), Gravity.BOTTOM))
+        val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(60), 0, dp(60), dp(50)) }
+        texts.addView(Ui.text(c, DiscSession.displayTitle.ifBlank { title.displayName }, 34f, bold = true))
+        texts.addView(Ui.text(c, "⏸  متوقف مؤقتاً — اضغط أي زر للمتابعة", 18f, Ui.SUB))
+        saver.addView(texts, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(saver, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    private fun startSaver() {
+        saverImage.setImageBitmap(DiscSession.backdrop ?: DiscSession.poster)
+        saver.alpha = 0f
+        saver.visibility = View.VISIBLE
+        saver.animate().alpha(1f).setDuration(1200).start()
+        drift(true)
+    }
+
+    private fun drift(out: Boolean) {
+        if (saver.visibility != View.VISIBLE) return
+        saverImage.animate().scaleX(if (out) 1.18f else 1.02f).scaleY(if (out) 1.18f else 1.02f)
+            .translationX(if (out) -dp(40).toFloat() else dp(30).toFloat()).setDuration(25_000)
+            .withEndAction { drift(!out) }.start()
+    }
+
+    private fun stopSaver() {
+        if (!::saver.isInitialized || saver.visibility != View.VISIBLE) return
+        saverImage.animate().cancel()
+        saver.visibility = View.GONE
     }
 
     private fun buildPanel(root: FrameLayout) {
@@ -322,57 +527,70 @@ class PlayerActivity : Activity() {
             elevation = dp(20).toFloat()
         }
         panelTabs = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-        panel.addView(panelTabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val tabScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false }
+        tabScroll.addView(panelTabs)
+        panel.addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val scroll = ScrollView(c).apply { isFillViewport = true }
         panelBody = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(18), 0, dp(18)) }
         scroll.addView(panelBody)
         panel.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         panel.addView(Ui.text(c, "رجوع: إغلاق", 13f, Ui.SUB), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        root.addView(panel, FrameLayout.LayoutParams(dp(460), MATCH_PARENT, Gravity.START))
+        root.addView(panel, FrameLayout.LayoutParams(dp(480), MATCH_PARENT, Gravity.START))
     }
 
     // ------------------------------------------------------------- panel
 
-    private fun openPanel(tab: Int) {
+    private fun tabs(): List<Pair<String, String>> {
+        val t = mutableListOf("audio" to "الصوت", "subs" to "الترجمة")
+        if (hasChapters()) t += "chapters" to "الفصول"
+        t += "picture" to "الصورة"
+        t += "playback" to "التشغيل"
+        if (!menuMode && DiscSession.titles.count { it.episode > 0 } > 1) t += "episodes" to "الحلقات"
+        if (!menuMode && title.audioCd) t += "tracks" to "المقاطع"
+        return t
+    }
+
+    private fun openPanel(tab: String) {
         panelTab = tab
         handler.removeCallbacks(hideOverlay)
         panel.visibility = View.VISIBLE
-        panel.translationX = dp(460).toFloat()
+        panel.translationX = dp(480).toFloat()
         panel.animate().translationX(0f).setDuration(220).start()
         renderPanel()
     }
 
     private fun closePanel() {
-        panel.animate().translationX(dp(460).toFloat()).setDuration(180).withEndAction { panel.visibility = View.GONE }.start()
+        panel.animate().translationX(dp(480).toFloat()).setDuration(180).withEndAction { panel.visibility = View.GONE }.start()
         playBtn.requestFocus()
         scheduleHide()
     }
 
     private fun renderPanel(focusFirst: Boolean = true) {
         panelTabs.removeAllViews()
-        val tabs = mutableListOf("الصوت", "الترجمة", "الصورة")
-        if (DiscSession.titles.count { it.episode > 0 } > 1) tabs += "الحلقات"
-        tabs.forEachIndexed { i, name ->
+        tabs().forEachIndexed { i, (id, name) ->
             panelTabs.addView(TextView(this).apply {
                 text = name
                 textSize = 18f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(if (i == panelTab) Ui.TEXT else Ui.SUB)
+                setTextColor(if (id == panelTab) Ui.TEXT else Ui.SUB)
                 setPadding(dp(14), dp(8), dp(14), dp(10))
                 isFocusable = true
                 background = android.graphics.drawable.StateListDrawable().apply {
                     addState(intArrayOf(android.R.attr.state_focused), Ui.rounded(context, 0x33FFFFFF, 10))
-                    addState(intArrayOf(), Ui.rounded(context, if (i == panelTab) 0x1AFFFFFF else 0, 10))
+                    addState(intArrayOf(), Ui.rounded(context, if (id == panelTab) 0x1AFFFFFF else 0, 10))
                 }
-                setOnClickListener { panelTab = i; renderPanel(false); panelTabs.getChildAt(i)?.requestFocus() }
+                setOnClickListener { panelTab = id; renderPanel(false); panelTabs.getChildAt(i)?.requestFocus() }
             })
         }
         panelBody.removeAllViews()
         when (panelTab) {
-            0 -> audioTab()
-            1 -> subsTab()
-            2 -> pictureTab()
-            3 -> episodesTab()
+            "audio" -> audioTab()
+            "subs" -> subsTab()
+            "chapters" -> chaptersTab()
+            "picture" -> pictureTab()
+            "playback" -> playbackTab()
+            "episodes" -> episodesTab()
+            "tracks" -> tracksTab()
         }
         if (focusFirst) panelBody.post { firstFocusable(panelBody)?.requestFocus() }
     }
@@ -388,6 +606,10 @@ class PlayerActivity : Activity() {
 
     private fun section(name: String) {
         panelBody.addView(Ui.text(this, name, 14f, Ui.SUB, true).apply { setPadding(dp(8), dp(16), 0, dp(6)) })
+    }
+
+    private fun note(text: String) {
+        panelBody.addView(Ui.text(this, text, 13f, 0xFF8A93A8.toInt()).apply { setPadding(dp(14), 0, dp(14), dp(4)) })
     }
 
     private fun item(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -409,6 +631,7 @@ class PlayerActivity : Activity() {
         }
         v.setOnClickListener {
             onClick()
+            if (isFinishing) return@setOnClickListener
             val idx = panelBody.indexOfChild(v)
             renderPanel(false)
             panelBody.getChildAt(idx)?.requestFocus()
@@ -430,6 +653,10 @@ class PlayerActivity : Activity() {
         val choices = audioChoices()
         if (choices.isEmpty()) panelBody.addView(Ui.text(this, "      لحظات… يتعرّف على المسارات", 16f, Ui.SUB))
         choices.forEach { (id, name) -> item(name, id == cur) { player.setAudioTrack(id) } }
+        section("الوضع الليلي")
+        val night = prefs.getBoolean("night", false)
+        item("إيقاف", !night) { if (night) { prefs.edit().putBoolean("night", false).apply(); relaunch() } }
+        item("تشغيل — يخفض الانفجارات ويوضّح الحوار", night) { if (!night) { prefs.edit().putBoolean("night", true).apply(); relaunch() } }
         section("مستوى الصوت")
         val vol = prefs.getInt("volume", 100)
         listOf(100 to "عادي", 150 to "تعزيز", 200 to "أقصى تعزيز").forEach { (v, n) ->
@@ -439,12 +666,123 @@ class PlayerActivity : Activity() {
         delayItems("adelay")
     }
 
+    private fun searchName(): String = when {
+        title.isFile && !title.audioCd -> title.displayName
+        else -> DiscSession.displayTitle.ifBlank {
+            MovieLookup.savedName(this, DiscSession.label) ?: MovieLookup.cleanLabel(DiscSession.label) ?: DiscSession.label.replace('_', ' ')
+        }
+    }
+
     private fun subsTab() {
         section("الترجمة")
         val cur = player.spuTrack
         subChoices().forEach { (id, name) -> item(name, id == cur) { player.setSpuTrack(id) } }
+        if (!menuMode) {
+            section("من الإنترنت (OpenSubtitles)")
+            val apply: (java.io.File) -> Unit = { f ->
+                externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+                Toast.makeText(this, if (externalSubs) "تم تحميل الترجمة ✓" else "تعذّر تشغيل ملف الترجمة", Toast.LENGTH_LONG).show()
+                if (panel.visibility == View.VISIBLE) renderPanel(false)
+            }
+            item("⇩  تحميل ترجمة عربية", false) { OnlineSubs.pick(this, searchName(), "ar", title, apply) }
+            item("⇩  تحميل ترجمة إنجليزية", false) { OnlineSubs.pick(this, searchName(), "en", title, apply) }
+            if (OnlineSubs.saved(this, title) != null) item("✕  إزالة الترجمة المحمّلة (من المرة القادمة)", false) {
+                OnlineSubs.forget(this, title); player.setSpuTrack(-1)
+            }
+        }
         section("مزامنة الترجمة")
         delayItems("sdelay")
+        section("حجم الترجمة")
+        note("للترجمات النصية المحمّلة. ترجمات DVD الأصلية صور ثابتة الحجم.")
+        val size = prefs.getInt("sub_size", 1)
+        listOf("صغير", "عادي", "كبير", "كبير جداً").forEachIndexed { i, n ->
+            item(n, size == i) { if (size != i) { prefs.edit().putInt("sub_size", i).apply(); relaunch() } }
+        }
+        section("لون الترجمة")
+        val color = prefs.getInt("sub_color", 0)
+        listOf("أبيض", "أصفر", "سماوي").forEachIndexed { i, n ->
+            item(n, color == i) { if (color != i) { prefs.edit().putInt("sub_color", i).apply(); relaunch() } }
+        }
+        section("خلفية الترجمة")
+        val bg = prefs.getBoolean("sub_bg", false)
+        item("حدود سوداء", !bg) { if (bg) { prefs.edit().putBoolean("sub_bg", false).apply(); relaunch() } }
+        item("شريط داكن خلف الكلام", bg) { if (!bg) { prefs.edit().putBoolean("sub_bg", true).apply(); relaunch() } }
+        section("سماكة الخط")
+        val bold = prefs.getBoolean("sub_bold", true)
+        item("عريض", bold) { if (!bold) { prefs.edit().putBoolean("sub_bold", true).apply(); relaunch() } }
+        item("عادي", !bold) { if (bold) { prefs.edit().putBoolean("sub_bold", false).apply(); relaunch() } }
+    }
+
+    // ---------------------------------------------------------- chapters
+
+    private class ChapterItem(val label: String, val current: Boolean, val go: () -> Unit)
+
+    private fun chapterItems(): List<ChapterItem> {
+        val ifo = title.chapters
+        if (!menuMode && ifo.size >= 2 && title.sizeBytes > 0) {
+            val at = (player.position * title.sizeBytes).toLong()
+            val cur = ifo.lastOrNull { it.byteOffset <= at + 2048 }
+            return ifo.map { ch ->
+                ChapterItem("الفصل ${ch.number}   ·   ${Ui.formatTime(ch.timeMs).replace("--:--", "00:00")}", ch === cur) {
+                    player.position = (ch.byteOffset.toFloat() / title.sizeBytes).coerceIn(0f, 0.999f)
+                    learnIntroUntil = 0
+                }
+            }
+        }
+        val vlc = player.getChapters(-1) ?: return emptyList()
+        val cur = player.chapter
+        return vlc.mapIndexed { i, ch ->
+            val name = ch.name?.takeIf { it.isNotBlank() && !it.startsWith("Chapter", true) } ?: "الفصل ${i + 1}"
+            ChapterItem("$name   ·   ${Ui.formatTime(ch.timeOffset).replace("--:--", "00:00")}", i == cur) { player.chapter = i }
+        }
+    }
+
+    private fun chaptersTab() {
+        section("الفصول")
+        val list = chapterItems()
+        if (list.isEmpty()) panelBody.addView(Ui.text(this, "      ما فيه فصول في هذا العنوان", 16f, Ui.SUB))
+        list.forEach { item(it.label, it.current, it.go) }
+        note("زر القناة ▲▼ في الريموت ينقلك للفصل التالي أو السابق.")
+    }
+
+    private fun stepChapter(delta: Int) {
+        val list = chapterItems()
+        if (list.isEmpty()) return
+        val cur = list.indexOfFirst { it.current }.coerceAtLeast(0)
+        list.getOrNull((cur + delta).coerceIn(0, list.size - 1))?.go?.invoke()
+        showOverlay(false)
+    }
+
+    // --------------------------------------------------------- playback
+
+    private fun playbackTab() {
+        section("سرعة التشغيل")
+        listOf(0.75f to "0.75×", 1f to "عادية 1×", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×").forEach { (v, n) ->
+            item(n, rate == v) { rate = v; player.rate = v }
+        }
+        section("مؤقت النوم")
+        val s = DiscSession.sleepAt
+        val left = if (s > 0) " (متبقي ${((s - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} د)" else ""
+        item("إيقاف", s == 0L) { DiscSession.sleepAt = 0 }
+        listOf(15, 30, 45, 60, 90, 120).forEach { m ->
+            item("بعد $m دقيقة", false) {
+                DiscSession.sleepAt = System.currentTimeMillis() + m * 60_000L
+                Toast.makeText(this, "بيتوقف التشغيل بعد $m دقيقة", Toast.LENGTH_SHORT).show()
+            }
+        }
+        item("نهاية هذا العنوان", s == -1L) { DiscSession.sleepAt = -1 }
+        if (left.isNotEmpty()) note("المؤقت شغّال$left")
+        if (title.episode > 0) {
+            section("المقدمة")
+            val key = "intro_" + DiscSession.label
+            val saved = prefs.getLong(key, 0)
+            item(if (saved > 0) "نهاية المقدمة عند ${Ui.formatTime(saved)}" else "تلقائي (من الفصول)", saved <= 0) {}
+            item("المقدمة تنتهي هنا (${Ui.formatTime(currentMs())})", false) {
+                prefs.edit().putLong(key, currentMs()).apply()
+                Toast.makeText(this, "تم. زر «تخطي المقدمة» بيقفز لهنا في كل الحلقات", Toast.LENGTH_LONG).show()
+            }
+            if (saved > 0) item("مسح الوقت المحفوظ", false) { prefs.edit().remove(key).apply() }
+        }
     }
 
     private fun pictureTab() {
@@ -470,10 +808,94 @@ class PlayerActivity : Activity() {
     }
 
     private fun episodesTab() {
-        section(DiscSession.label.replace('_', ' '))
+        section(DiscSession.displayTitle.ifBlank { DiscSession.label.replace('_', ' ') })
         DiscSession.titles.filter { it.episode > 0 }.forEach { t ->
             item("${t.displayName}   ·   ${Ui.formatTime(t.durationMs)}", t.id == title.id) { if (t.id != title.id) openTitle(t) }
         }
+    }
+
+    private fun tracksTab() {
+        section(listOf(DiscSession.displayTitle, DiscSession.artist).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Audio CD" })
+        DiscSession.titles.filter { it.audioCd }.forEach { t ->
+            item("%02d. %s   ·   %s".f(t.id, t.displayName, Ui.formatTime(t.durationMs)), t.id == title.id) { if (t.id != title.id) openTitle(t) }
+        }
+    }
+
+    // ------------------------------------------------- intro / next episode
+
+    private fun introTarget(): Pair<Long, Chapter?>? {
+        val saved = prefs.getLong("intro_" + DiscSession.label, 0)
+        if (saved > 0) return saved to null
+        title.chapters.firstOrNull { it.number >= 2 && it.timeMs in 20_000L..300_000L }?.let { return it.timeMs to it }
+        return 90_000L to null
+    }
+
+    private fun updateSkipIntro() {
+        if (!::player.isInitialized) return
+        val now = currentMs()
+        val target = if (menuMode || title.episode <= 0 || introSkipped) null else introTarget()
+        val show = target != null && player.isPlaying && now in 4_000L..minOf(240_000L, target.first - 3_000) &&
+            nextCard.visibility != View.VISIBLE && panel.visibility != View.VISIBLE
+        if (show && skipBtn.visibility != View.VISIBLE) {
+            skipBtn.visibility = View.VISIBLE
+            if (overlay.visibility != View.VISIBLE) skipBtn.requestFocus()
+        } else if (!show && skipBtn.visibility == View.VISIBLE) skipBtn.visibility = View.GONE
+    }
+
+    private fun skipIntro() {
+        val (ms, chapter) = introTarget() ?: return
+        introSkipped = true
+        skipBtn.visibility = View.GONE
+        if (chapter != null && title.sizeBytes > 0) player.position = (chapter.byteOffset.toFloat() / title.sizeBytes).coerceIn(0f, 0.999f)
+        else seekTo(ms)
+        // Guessed position: if the viewer corrects it right away, remember where the intro really ends.
+        if (chapter == null && prefs.getLong("intro_" + DiscSession.label, 0) <= 0) learnIntroUntil = System.currentTimeMillis() + 20_000
+        playBtn.requestFocus()
+    }
+
+    private fun updateNextEpisode() {
+        if (!::player.isInitialized || menuMode || title.episode <= 0 || nextShown || nextCancelled) return
+        val next = nextTitle() ?: return
+        val len = lengthMs()
+        if (len <= 0 || !player.isPlaying || len - currentMs() > 40_000) return
+        nextShown = true
+        skipBtn.visibility = View.GONE
+        nextCardTitle.text = next.displayName
+        nextCard.visibility = View.VISIBLE
+        nextCard.alpha = 0f
+        nextCard.animate().alpha(1f).setDuration(300).start()
+        nextPlayNow.requestFocus()
+        countdown = 10
+        handler.post(countdownTick)
+    }
+
+    private fun cancelNextEpisode() {
+        nextCancelled = true
+        handler.removeCallbacks(countdownTick)
+        nextCard.visibility = View.GONE
+        playBtn.requestFocus()
+    }
+
+    private fun sleepNow() {
+        DiscSession.sleepAt = 0
+        if (!menuMode && !ended) Resume.save(this, title, currentMs(), lengthMs())
+        ended = true
+        if (::player.isInitialized) player.pause()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Toast.makeText(this, "مؤقت النوم: تم إيقاف التشغيل 🌙", Toast.LENGTH_LONG).show()
+        handler.postDelayed({ finish() }, 1500)
+    }
+
+    // -------------------------------------------------------- DVD menus
+
+    private fun inDiscMenu(): Boolean =
+        menuMode && runCatching { player.titles?.getOrNull(player.title)?.isMenu == true }.getOrDefault(false)
+
+    private fun goToDiscMenu() {
+        val ts = runCatching { player.titles }.getOrNull() ?: return
+        val i = ts.indexOfFirst { it.isMenu }
+        if (i >= 0) { player.title = i; overlay.visibility = View.GONE }
+        else Toast.makeText(this, "القرص ما فيه قائمة", Toast.LENGTH_SHORT).show()
     }
 
     // ---------------------------------------------------------- overlay
@@ -501,7 +923,7 @@ class PlayerActivity : Activity() {
         loadingLog.text = DLog.tail(8).joinToString("\n")
     }
 
-    private fun lengthMs(): Long = player.length.takeIf { it > 0 } ?: title.durationMs
+    private fun lengthMs(): Long = player.length.takeIf { it > 0 } ?: if (menuMode) 0 else title.durationMs
 
     private fun currentMs(): Long {
         val t = player.time
@@ -517,12 +939,20 @@ class PlayerActivity : Activity() {
         timeLeft.text = if (len > 0) "-" + Ui.formatTime(maxOf(0, len - now)) else ""
     }
 
+    private fun seekTo(ms: Long) {
+        if (player.length > 0) player.setTime(ms.coerceIn(0, player.length - 1000))
+        else if (title.durationMs > 0) player.position = (ms.toFloat() / title.durationMs).coerceIn(0f, 0.999f)
+    }
+
     private fun seekBy(deltaMs: Long) {
         val len = player.length
         if (len > 0) {
             player.setTime((player.time + deltaMs).coerceIn(0, len - 1000))
         } else if (title.durationMs > 0) {
             player.position = (player.position + deltaMs.toFloat() / title.durationMs).coerceIn(0f, 0.999f)
+        }
+        if (System.currentTimeMillis() < learnIntroUntil) {
+            handler.postDelayed({ prefs.edit().putLong("intro_" + DiscSession.label, currentMs()).apply() }, 400)
         }
         if (overlay.visibility != View.VISIBLE) showOverlay(false)
         updateProgress()
@@ -535,6 +965,8 @@ class PlayerActivity : Activity() {
     }
 
     private fun nextTitle(): DiscTitle? {
+        if (menuMode) return null
+        if (title.audioCd) return DiscSession.titles.firstOrNull { it.audioCd && it.id == title.id + 1 }
         if (title.episode <= 0) return null
         return DiscSession.titles.firstOrNull { it.episode == title.episode + 1 }
     }
@@ -542,26 +974,56 @@ class PlayerActivity : Activity() {
     private fun openTitle(t: DiscTitle) {
         if (!ended) Resume.save(this, title, currentMs(), lengthMs())
         ended = true
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_VTS, t.id))
+        handler.removeCallbacks(countdownTick)
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_VTS, t.id)
+            .putExtra("subtitle_language", intent.getStringExtra("subtitle_language")))
         finish()
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (e.action != KeyEvent.ACTION_DOWN || !::player.isInitialized) return super.dispatchKeyEvent(e)
+        if (!::player.isInitialized) return super.dispatchKeyEvent(e)
+        if (::saver.isInitialized && saver.visibility == View.VISIBLE) {
+            if (e.action == KeyEvent.ACTION_UP) { stopSaver(); handler.postDelayed(showSaver, SAVER_DELAY); showOverlay(true) }
+            return true
+        }
+        if (e.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(e)
+        if (!player.isPlaying) { handler.removeCallbacks(showSaver); handler.postDelayed(showSaver, SAVER_DELAY) }
         when (e.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePause(); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); showOverlay(false); return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-60_000); return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(60_000); return true }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> { nextTitle()?.let { openTitle(it) }; return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { nextTitle()?.let { openTitle(it) } ?: stepChapter(1); return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { stepChapter(-1); return true }
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> { stepChapter(1); return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> { stepChapter(-1); return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
         }
         if (panel.visibility == View.VISIBLE) {
             if (e.keyCode == KeyEvent.KEYCODE_BACK) { closePanel(); return true }
             return super.dispatchKeyEvent(e)
         }
-        if (overlay.visibility == View.VISIBLE && overlay.alpha > 0.5f) {
+        if (nextCard.visibility == View.VISIBLE) {
+            if (e.keyCode == KeyEvent.KEYCODE_BACK) { cancelNextEpisode(); return true }
+            return super.dispatchKeyEvent(e)
+        }
+        val overlayShown = overlay.visibility == View.VISIBLE && overlay.alpha > 0.5f
+        // Real DVD menu on screen: the remote moves between the menu buttons.
+        if (!overlayShown && inDiscMenu()) {
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> { player.navigate(MediaPlayer.Navigate.Up); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { player.navigate(MediaPlayer.Navigate.Down); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { player.navigate(MediaPlayer.Navigate.Left); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { player.navigate(MediaPlayer.Navigate.Right); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    player.navigate(MediaPlayer.Navigate.Activate); return true
+                }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { showOverlay(true); return true }
+            }
+            return super.dispatchKeyEvent(e)
+        }
+        if (overlayShown) {
             if (e.keyCode == KeyEvent.KEYCODE_BACK) {
                 handler.removeCallbacks(hideOverlay)
                 overlay.visibility = View.GONE
@@ -570,6 +1032,10 @@ class PlayerActivity : Activity() {
             scheduleHide()
             return super.dispatchKeyEvent(e)
         }
+        if (skipBtn.visibility == View.VISIBLE &&
+            e.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            skipIntro(); return true
+        }
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE -> {
                 togglePause(); playBtn.requestFocus(); return true
@@ -577,7 +1043,7 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); seek.requestFocus(); return true }
             KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(10_000); seek.requestFocus(); return true }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_INFO -> { showOverlay(true); return true }
-            KeyEvent.KEYCODE_MENU -> { showOverlay(false); openPanel(0); return true }
+            KeyEvent.KEYCODE_MENU -> { showOverlay(false); openPanel("audio"); return true }
         }
         return super.dispatchKeyEvent(e)
     }
@@ -586,21 +1052,23 @@ class PlayerActivity : Activity() {
 
     private fun audioChoices(): List<Pair<Int, String>> {
         val tracks = player.audioTracks?.filter { it.id >= 0 } ?: return emptyList()
-        val names = if (title.audio.size == tracks.size) title.audio else tracks.map { it.name }
+        val names = if (!menuMode && title.audio.size == tracks.size) title.audio else tracks.map { it.name }
         return tracks.mapIndexed { i, tr -> tr.id to names[i] }
     }
 
     private fun subChoices(): List<Pair<Int, String>> {
         val tracks = player.spuTracks?.filter { it.id >= 0 } ?: emptyList()
-        val names = if (title.subs.size == tracks.size) title.subs else tracks.map { it.name }
+        val names = if (!menuMode && title.subs.size == tracks.size) title.subs else tracks.map { it.name }
         return listOf(-1 to "بدون ترجمة") + tracks.mapIndexed { i, tr -> tr.id to names[i] }
     }
 
     private fun autoSelectArabic() {
-        if (isFinishing) return
+        if (isFinishing || menuMode) return
         val wanted = intent.getStringExtra("subtitle_language") ?: "العربية"
-        if (wanted == "إيقاف") player.setSpuTrack(-1)
-        else subChoices().firstOrNull { it.second.startsWith(wanted) }?.let { player.setSpuTrack(it.first) }
+        if (!externalSubs) {
+            if (wanted == "إيقاف") player.setSpuTrack(-1)
+            else subChoices().firstOrNull { it.second.startsWith(wanted) }?.let { player.setSpuTrack(it.first) }
+        }
         audioChoices().firstOrNull { it.second.startsWith("العربية") }?.let { player.setAudioTrack(it.first) }
     }
 
@@ -611,7 +1079,13 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        if (::player.isInitialized && !ended && loading.visibility != View.VISIBLE) Resume.save(this, title, currentMs(), lengthMs())
+        if (::player.isInitialized && !menuMode) {
+            val len = lengthMs()
+            val now = currentMs()
+            if (!ended && loading.visibility != View.VISIBLE) Resume.save(this, title, now, len)
+            if (demoUrl == null && len > 0 && (title.isMain || title.episode > 0 || title.audioCd))
+                Library.update(this, DiscSession.label, progress = if (ended) 1f else (now.toFloat() / len).coerceIn(0f, 1f))
+        }
         if (::player.isInitialized && player.isPlaying) player.pause()
     }
 
@@ -624,6 +1098,7 @@ class PlayerActivity : Activity() {
             player.release()
             libVlc.release()
         }
+        if (menuMode) DiscImage.close()
         super.onDestroy()
     }
 }
