@@ -99,10 +99,10 @@ jobs:
         with: { name: screenshots, path: shots }
       - name: Crash summary
         if: always()
-        run: grep -E -A25 'FATAL EXCEPTION|AndroidRuntime|libvlc|VLC|LibVLC' shots/logcat.txt | head -150 || true
+        run: grep -E 'E/AndroidRuntime|FATAL|DiscPlayer|discplayer|/VLC|libvlc' shots/logcat.txt | head -200 || true
       - name: Publish screenshots
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete screenshots -y --cleanup-tag || true
-          gh release create screenshots shots/*.png --prerelease --title "Screenshots" --notes "Emulator screenshots from commit ${{ github.sha }}"
+          gh release create screenshots shots/*.png shots/logcat.txt --prerelease --title "Screenshots" --notes "Emulator screenshots from commit ${{ github.sha }}"
