@@ -94,8 +94,12 @@ jobs:
             adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.DiagActivity
             sleep 3
             adb exec-out screencap -p > shots/4_diag.png
+            adb logcat -d -v time > shots/logcat.txt
       - uses: actions/upload-artifact@v4
         with: { name: screenshots, path: shots }
+      - name: Crash summary
+        if: always()
+        run: grep -E -A25 'FATAL EXCEPTION|AndroidRuntime|libvlc|VLC|LibVLC' shots/logcat.txt | head -150 || true
       - name: Publish screenshots
         env:
           GH_TOKEN: ${{ github.token }}
