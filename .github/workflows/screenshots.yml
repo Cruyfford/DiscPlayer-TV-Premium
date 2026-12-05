@@ -68,12 +68,18 @@ jobs:
             adb shell input keyevent KEYCODE_BACK
             adb shell input keyevent KEYCODE_BACK
             adb shell input keyevent KEYCODE_BACK
-            for tab in chapters subs playback; do
-              adb shell am force-stop com.cruyfford.discplayer.premium
-              adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel $tab
-              sleep 22
-              adb exec-out screencap -p > shots/7_panel_$tab.png
-            done
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel chapters
+            sleep 22
+            adb exec-out screencap -p > shots/7_panel_chapters.png
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel subs
+            sleep 22
+            adb exec-out screencap -p > shots/7_panel_subs.png
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel playback
+            sleep 22
+            adb exec-out screencap -p > shots/7_panel_playback.png
             adb shell am force-stop com.cruyfford.discplayer.premium
             adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR
             sleep 12
