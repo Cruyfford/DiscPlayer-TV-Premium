@@ -3,7 +3,7 @@ name: Screenshots
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, premium-pack]
     paths:
       - '.github/workflows/screenshots.yml'
       - 'app/src/main/java/**'
@@ -67,6 +67,23 @@ jobs:
             adb exec-out screencap -p > shots/6_player_panel.png
             adb shell input keyevent KEYCODE_BACK
             adb shell input keyevent KEYCODE_BACK
+            adb shell input keyevent KEYCODE_BACK
+            for tab in chapters subs playback; do
+              adb shell am force-stop com.cruyfford.discplayer.premium
+              adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel $tab
+              sleep 22
+              adb exec-out screencap -p > shots/7_panel_$tab.png
+            done
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR
+            sleep 12
+            adb shell input keyevent KEYCODE_DPAD_LEFT
+            adb shell input keyevent KEYCODE_DPAD_LEFT
+            adb shell input keyevent KEYCODE_DPAD_LEFT
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 3
+            adb exec-out screencap -p > shots/8_settings.png
             adb shell input keyevent KEYCODE_BACK
             adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.DiagActivity
             sleep 3

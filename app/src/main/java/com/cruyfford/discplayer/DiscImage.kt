@@ -59,7 +59,7 @@ object DiscImage {
                         cacheLba = lba; cacheCount = got
                     }
                     val within = (pos - cacheLba * 2048).toInt()
-                    val n = minOf(size - done, cacheCount * 2048 - within, (total - pos).toInt().coerceAtLeast(0))
+                    val n = minOf((size - done).toLong(), (cacheCount * 2048 - within).toLong(), total - pos).toInt()
                     if (n <= 0) break
                     System.arraycopy(cache, within, data, done, n)
                     done += n

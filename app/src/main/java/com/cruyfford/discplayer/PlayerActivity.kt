@@ -208,6 +208,8 @@ class PlayerActivity : Activity() {
         }
         if (!menuMode) showOverlay(true) else overlay.visibility = View.GONE
         handler.post(ticker)
+        // Screenshots only: open a panel tab (adb: --es demo_panel chapters).
+        if (demoUrl != null) intent.getStringExtra("demo_panel")?.let { tab -> handler.postDelayed({ openPanel(tab) }, 4000) }
     }
 
     // ------------------------------------------------------------- media

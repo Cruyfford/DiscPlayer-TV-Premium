@@ -888,7 +888,10 @@ class MainActivity : Activity() {
         DiscSession.encrypted = true
         DiscSession.titles = listOf(
             DiscTitle(1, listOf(Extent(0, 2_400_000)), 5_760_000,
-                listOf("الإنجليزية · AC3 · 5.1", "العربية · AC3 · ستيريو"), listOf("العربية", "الإنجليزية", "الفرنسية")).apply { isMain = true },
+                listOf("الإنجليزية · AC3 · 5.1", "العربية · AC3 · ستيريو"), listOf("العربية", "الإنجليزية", "الفرنسية")).apply {
+                isMain = true
+                chapters = (0 until 12).map { Chapter(it + 1, it * 480_000L, it * 200_000L * 2048) }
+            },
             DiscTitle(3, listOf(Extent(0, 210_000)), 725_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
             DiscTitle(4, listOf(Extent(0, 40_000)), 154_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
             DiscTitle(5, listOf(Extent(0, 90_000)), 312_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
