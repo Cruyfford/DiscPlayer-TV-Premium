@@ -2,6 +2,12 @@ name: Screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/screenshots.yml'
+      - 'app/src/main/java/**'
+      - 'app/src/main/res/**'
 
 permissions:
   contents: write
@@ -43,14 +49,14 @@ jobs:
             adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity
             sleep 8
             adb exec-out screencap -p > shots/1_no_drive.png
-            adb shell am force-stop com.cruyfford.discplayer
-            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR
             sleep 20
             adb exec-out screencap -p > shots/2_disc_titles.png
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
             adb exec-out screencap -p > shots/3_title_focused.png
-            adb shell am force-stop com.cruyfford.discplayer
+            adb shell am force-stop com.cruyfford.discplayer.premium
             adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es play_url "http://10.0.2.2:8000/test.mp4"
             sleep 15
             adb shell input keyevent KEYCODE_DPAD_DOWN
@@ -72,4 +78,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete screenshots -y --cleanup-tag || true
-          gh release create screenshots shots/*.png --prerelease --title "Screenshots" --notes "Emulator screenshots"
+          gh release create screenshots shots/*.png --prerelease --title "Screenshots" --notes "Emulator screenshots from commit ${{ github.sha }}"
