@@ -40,7 +40,7 @@ class SettingsActivity : Activity() {
         val column = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(Ui.text(c, "⚙", 34f))
-        head.addView(Ui.text(c, "إعدادات البرنامج", 32f, bold = true).apply { setPadding(dp(14), 0, 0, 0) })
+        head.addView(Ui.text(c, "إعدادات البرنامج", 32f, bold = true).apply { setPaddingRelative(dp(16), 0, 0, 0) })
         column.addView(head, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         column.addView(Ui.text(c, "اختر أي خيار بزر OK في الريموت. رجوع: إغلاق", 15f, Ui.SUB),
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })

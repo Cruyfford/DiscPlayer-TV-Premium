@@ -76,6 +76,7 @@ class PlayerActivity : Activity() {
     private lateinit var loadingStats: TextView
     private lateinit var loadingLog: TextView
     private lateinit var skipBtn: TextView
+    private lateinit var centreRow: LinearLayout
     private lateinit var nextCard: LinearLayout
     private lateinit var nextCardTitle: TextView
     private lateinit var nextPlayNow: TextView
@@ -195,6 +196,10 @@ class PlayerActivity : Activity() {
             when (e.type) {
                 MediaPlayer.Event.Playing -> {
                     loading.visibility = View.GONE
+                    if (centreRow.visibility != View.VISIBLE) {
+                        centreRow.visibility = View.VISIBLE
+                        if (panel.visibility != View.VISIBLE && nextCard.visibility != View.VISIBLE) playBtn.requestFocus()
+                    }
                     playBtn.text = "❚❚"
                     handler.removeCallbacks(showSaver)
                     stopSaver()
@@ -448,6 +453,7 @@ class PlayerActivity : Activity() {
         centre.addView(back10, LinearLayout.LayoutParams(dp(96), dp(96)))
         centre.addView(playBtn, LinearLayout.LayoutParams(dp(136), dp(136)).apply { marginStart = dp(56); marginEnd = dp(56) })
         centre.addView(fwd10, LinearLayout.LayoutParams(dp(96), dp(96)))
+        centreRow = centre
         overlay.addView(centre, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
 
         val bottom = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), 0, dp(48), dp(30)); clipChildren = false; clipToPadding = false }
@@ -1007,6 +1013,8 @@ class PlayerActivity : Activity() {
     }
 
     private fun updateLoading() {
+        // The loading text sits in the middle of the screen: hide the big buttons meanwhile so they don't overlap.
+        if (::centreRow.isInitialized) centreRow.visibility = if (loading.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
         if (loading.visibility != View.VISIBLE) return
         val secs = (System.currentTimeMillis() - startedAt) / 1000
         loadingStats.text = "مقروء: %.1f MB  ·  أخطاء قراءة: %d  ·  آخر قراءة: %d ms  ·  %d ث".f(

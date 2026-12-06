@@ -97,7 +97,7 @@ class FileBrowserActivity : Activity() {
         val column = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(Ui.text(c, "📁", 34f))
-        title = Ui.text(c, "الفلاشة والملفات", 30f, bold = true).apply { setPadding(dp(14), 0, 0, 0) }
+        title = Ui.text(c, "الفلاشة والملفات", 30f, bold = true).apply { setPaddingRelative(dp(16), 0, 0, 0) }
         head.addView(title)
         column.addView(head)
         pathText = Ui.text(c, "", 15f, Ui.SUB).apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_END; maxLines = 1 }
