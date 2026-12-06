@@ -135,7 +135,7 @@ jobs:
             sleep 15
             adb exec-out screencap -p > shots/9_file_playing.png
             adb shell am force-stop com.cruyfford.discplayer.premium
-            adb pull /sdcard/Android/data/com.cruyfford.discplayer.premium/files/snaps shots/
+            adb pull /sdcard/Pictures/DiscPlayerSnaps shots/snaps || true
             adb logcat -d -v time > shots/logcat.txt
       - uses: actions/upload-artifact@v4
         with: { name: screenshots, path: shots }
@@ -144,7 +144,7 @@ jobs:
         run: grep -E 'E/AndroidRuntime|FATAL|DiscPlayer|discplayer|/VLC|libvlc' shots/logcat.txt | head -200 || true
       - name: Collect in-app snapshots
         if: always()
-        run: cp shots/snaps/*.png shots/ 2>/dev/null || echo "no snaps"
+        run: cp shots/snaps/*.png shots/ 2>/dev/null || ls -R shots
       - name: Publish screenshots
         env:
           GH_TOKEN: ${{ github.token }}

@@ -24,7 +24,9 @@ object Snap {
             if (v.width <= 0 || v.height <= 0) return
             val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
             v.draw(Canvas(b))
-            val dir = File(a.getExternalFilesDir(null), "snaps").apply { mkdirs() }
+            // Public Pictures (needs the all-files permission the CI grants); else the app's own folder.
+            val pub = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES), "DiscPlayerSnaps")
+            val dir = if (pub.mkdirs() || pub.isDirectory) pub else File(a.getExternalFilesDir(null), "snaps").apply { mkdirs() }
             File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             DLog.add("snap saved: $name")
         }.onFailure { DLog.add("snap failed: $it") }
