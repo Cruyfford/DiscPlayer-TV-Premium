@@ -104,7 +104,10 @@ class DiscServer : Thread("DiscServer") {
             if (DLog.lastReadMs > 3000) DLog.add("slow read at $lba: ${DLog.lastReadMs} ms")
             if (got <= 0) { DLog.add("read failed at $lba: ${DvdNative.nativeError()}"); break }
             val bytes = minOf(got * unit.toLong() - within, end + 1 - pos).toInt()
-            if (!title.isFile && (DiscSession.scsi?.consecutiveSkips ?: 0) >= 1 && DLog.bytesServed < 16L * 1024 * 1024) {
+            // Region mismatch: the drive will refuse every protected sector, stop at once. Region OK: a scratch
+            // or a weak spot on the disc; skip past it and only give up if the drive keeps failing.
+            val skips = DiscSession.scsi?.consecutiveSkips ?: 0
+            if (!title.isFile && DLog.bytesServed < 16L * 1024 * 1024 && skips >= (if (DiscSession.regionProblem) 1 else 6)) {
                 DLog.add("drive refuses protected sectors at $lba, stopping")
                 DiscSession.playError = DiscSession.refusalReason()
                 break
