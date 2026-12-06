@@ -72,6 +72,8 @@ class PlayerActivity : Activity() {
     private val startedAt = System.currentTimeMillis()
 
     private var menuMode = false
+    /** DVD menus: 0 = VLC dvdnav demuxer on the image fd, 1 = VLC "dvd://" on the image path. */
+    private var menuAttempt = 0
     private var rate = 1f
     private var introSkipped = false
     private var learnIntroUntil = 0L
@@ -197,6 +199,11 @@ class PlayerActivity : Activity() {
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     DLog.add("VLC: EncounteredError")
+                    if (menuMode && menuAttempt == 0) {
+                        menuAttempt = 1
+                        handler.post { player.stop(); startMedia() }
+                        return@setEventListener
+                    }
                     Toast.makeText(this, if (menuMode) "تعذّر فتح قائمة القرص، شغّل الفيلم مباشرة" else "تعذّر تشغيل الفيلم", Toast.LENGTH_LONG).show()
                     finish()
                 }
@@ -235,12 +242,18 @@ class PlayerActivity : Activity() {
 
     /** (Re)opens the stream with the picture options that need a restart. */
     private fun startMedia(): Boolean {
-        val uri = when {
-            demoUrl != null -> Uri.parse(demoUrl)
-            menuMode -> DiscImage.open(this)?.let { Uri.parse("dvd://$it") } ?: return false
-            else -> Uri.parse(DiscSession.server?.urlFor(title) ?: return false)
-        }
-        val media = Media(libVlc, uri).apply {
+        val media = if (menuMode) {
+            val path = DiscImage.open(this) ?: return false
+            val fd = DiscImage.fileDescriptor
+            if (menuAttempt == 0 && fd != null) {
+                DLog.add("menu: dvdnav demuxer on fd")
+                Media(libVlc, fd).apply { addOption(":demux=dvdnav") }
+            } else {
+                DLog.add("menu: dvd://$path")
+                Media(libVlc, Uri.parse("dvd://$path"))
+            }
+        } else Media(libVlc, Uri.parse(demoUrl ?: DiscSession.server?.urlFor(title) ?: return false))
+        media.apply {
             if (demoUrl == null && !menuMode && !title.isFile) addOption(":demux=ps")
             when (prefs.getInt("deint", 0)) {
                 1 -> addOption(":deinterlace=0")

@@ -18,12 +18,18 @@ import androidx.annotation.RequiresApi
 object DiscImage {
     private var pfd: ParcelFileDescriptor? = null
     private var thread: HandlerThread? = null
+    private var path: String? = null
+    @Volatile private var reads = 0
+
+    /** The open image as a file descriptor (VLC "fd://" + dvdnav demuxer). */
+    val fileDescriptor: java.io.FileDescriptor? get() = pfd?.fileDescriptor
 
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 26
 
     /** Returns a path VLC can open ("dvd://" + path), or null. */
     fun open(c: Context): String? {
         if (!supported) return null
+        if (pfd != null && path != null) return path
         close()
         if (DiscSession.volumeSectors <= 0 || DiscSession.keyRanges.isEmpty()) return null
         return runCatching { open26(c) }.onFailure { DLog.add("disc image: $it") }.getOrNull()
@@ -43,6 +49,7 @@ object DiscImage {
             override fun onGetSize(): Long = total
 
             override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
+                if (reads++ < 3) DLog.add("disc image: VLC reads $size bytes at sector ${offset / 2048}")
                 var done = 0
                 while (done < size) {
                     val pos = offset + done
@@ -73,6 +80,8 @@ object DiscImage {
         }
         val fd = sm.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, cb, Handler(ht.looper))
         pfd = fd
+        reads = 0
+        path = "/proc/self/fd/${fd.fd}"
         DLog.add("disc image: ${DiscSession.volumeSectors} sectors, ${DiscSession.keyRanges.size} VOB files, fd ${fd.fd}")
         return "/proc/self/fd/${fd.fd}"
     }
@@ -80,6 +89,7 @@ object DiscImage {
     fun close() {
         runCatching { pfd?.close() }
         pfd = null
+        path = null
         thread = null
     }
 }
