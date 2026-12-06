@@ -94,12 +94,57 @@ jobs:
             adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.DiagActivity
             sleep 3
             adb exec-out screencap -p > shots/4_diag.png
+            adb shell pm grant com.cruyfford.discplayer.premium android.permission.READ_EXTERNAL_STORAGE || true
+            adb shell appops set com.cruyfford.discplayer.premium MANAGE_EXTERNAL_STORAGE allow || true
+            adb shell mkdir -p /sdcard/Movies/Test
+            adb push testvid/test.mp4 /sdcard/Movies/Test/The.Matrix.1999.1080p.BluRay.x264.mp4
+            adb push testvid/test.mp4 /sdcard/Movies/Test/Episode.02.mkv
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es snap s1_hero_focus --el snap_ms 16000
+            sleep 13
+            adb shell input keyevent KEYCODE_DPAD_LEFT
+            sleep 6
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --es snap s2_status --el snap_ms 9000
+            sleep 11
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es snap s3_player_play --el snap_ms 6000
+            sleep 9
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es snap s4_player_actions --el snap_ms 8000
+            sleep 4
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 6
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel audio --es snap s5_player_panel --el snap_ms 8000
+            sleep 11
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.SettingsActivity --es snap s6_settings --el snap_ms 5000
+            sleep 7
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.FileBrowserActivity --es snap s7_files_volumes --el snap_ms 5000
+            sleep 7
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.FileBrowserActivity --es dir /sdcard/Movies/Test --es snap s8_files_folder --el snap_ms 6000
+            sleep 4
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 4
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 15
+            adb exec-out screencap -p > shots/9_file_playing.png
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb pull /sdcard/Android/data/com.cruyfford.discplayer.premium/files/snaps shots/
             adb logcat -d -v time > shots/logcat.txt
       - uses: actions/upload-artifact@v4
         with: { name: screenshots, path: shots }
       - name: Crash summary
         if: always()
         run: grep -E 'E/AndroidRuntime|FATAL|DiscPlayer|discplayer|/VLC|libvlc' shots/logcat.txt | head -200 || true
+      - name: Collect in-app snapshots
+        if: always()
+        run: cp shots/snaps/*.png shots/ 2>/dev/null || echo "no snaps"
       - name: Publish screenshots
         env:
           GH_TOKEN: ${{ github.token }}

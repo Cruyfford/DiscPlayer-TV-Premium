@@ -4,7 +4,10 @@ import android.content.Context
 
 /** Remembers where each title of each disc was stopped. */
 object Resume {
-    fun key(t: DiscTitle) = "${DiscSession.label}#${t.vts}.${t.pgc}.${t.extents.first().lba}"
+    fun key(t: DiscTitle) = if (t.fileName.startsWith("/")) "file#${t.fileName}" else "${DiscSession.label}#${t.vts}.${t.pgc}.${t.extents.first().lba}"
+
+    /** Saved position of a film on a USB stick. */
+    fun getFile(c: Context, f: java.io.File): Long = c.getSharedPreferences("resume", 0).getLong("file#${f.absolutePath}", 0)
 
     fun get(c: Context, t: DiscTitle): Long = c.getSharedPreferences("resume", 0).getLong(key(t), 0)
 

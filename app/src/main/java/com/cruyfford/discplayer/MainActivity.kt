@@ -80,7 +80,7 @@ class MainActivity : Activity() {
     private lateinit var continueButton: TextView
     private lateinit var discTypeChip: TextView
     private lateinit var subtitleRow: LinearLayout
-    private var subtitleLanguage = "العربية"
+    private var subtitleLanguage = ""
     private var uiScale = 1f
     private var currentTitleName = ""
     private lateinit var regionButton: TextView
@@ -109,7 +109,8 @@ class MainActivity : Activity() {
                     if (device != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) probe(device)
                     else nextDevice()
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> if (DiscSession.scsi == null) connect()
+                // Give Android a moment to mount a USB stick first, so it is never mistaken for a drive.
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> if (DiscSession.scsi == null) handler.postDelayed({ if (DiscSession.scsi == null && !destroyed) connect() }, 3000)
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (DiscSession.scsi != null && device != null) {
                     if (usb.deviceList.values.none { UsbScsi.hasMassStorage(it) }) {
                         generation++
@@ -132,6 +133,7 @@ class MainActivity : Activity() {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        if (intent.getStringExtra("play_url") == null) Snap.schedule(this)
         if (intent.getBooleanExtra("demo", false)) { loadDemo(); return }
         if (DiscSession.ready) showTitles() else connect()
     }
@@ -162,7 +164,8 @@ class MainActivity : Activity() {
     /** Any remote key: restart the idle timer; hides the screensaver if it is showing. */
     private fun poke() {
         handler.removeCallbacks(idleSaver)
-        handler.postDelayed(idleSaver, 3 * 60_000L)
+        val m = AppPrefs.saverMinutes(this)
+        if (m > 0) handler.postDelayed(idleSaver, m * 60_000L)
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -328,7 +331,11 @@ class MainActivity : Activity() {
         statusPanel.addView(statusDetail, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         statusPanel.addView(spinner, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(20) })
         val sb = Ui.row(c).apply { gravity = Gravity.CENTER }
-        sb.addView(pill("↻  إعادة الفحص", 1) { rescan() })
+        sb.clipChildren = false; sb.clipToPadding = false; sb.setPadding(dp(12), dp(10), dp(12), dp(10))
+        statusPanel.clipChildren = false; statusPanel.clipToPadding = false
+        sb.addView(pill("📁  الفلاشة", 0) { startActivity(Intent(this, FileBrowserActivity::class.java)) })
+        sb.addView(pill("↻  إعادة الفحص", 1) { rescan() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+        sb.addView(pill("⚙  الإعدادات", 1) { startActivity(Intent(this, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         statusEject = pill("⏏  إخراج القرص", 1) { eject() }
         sb.addView(statusEject, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         statusPanel.addView(sb, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
@@ -376,7 +383,7 @@ class MainActivity : Activity() {
         val settings = action("الإعدادات  ⚙") { showPremiumSettings() }
         val online = action("الترجمة من الإنترنت  ⇩") { searchOnlineSubtitles() }
         continueButton = action("متابعة  ◉") { mainTitle()?.let { play(it) } }
-        playButton = action("تشغيل  ▶", 27, true) { mainTitle()?.let { play(it, true) } }
+        playButton = action("تشغيل  ▶", 27, true) { mainTitle()?.let { play(it, !AppPrefs.autoResume(this)) } }
         regionButton = action("ضبط المنطقة") { askRegion() }.apply { visibility = View.GONE }
         put(hero, settings, 436, 435, 223, 62)
         put(hero, online, 674, 435, 312, 62)
@@ -390,8 +397,8 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply { setColor(0xB51B2834.toInt()); cornerRadius = px(12).toFloat(); setStroke(px(1), 0xFF64717E.toInt()) }
         }
         put(hero, subtitleBar, 436, 524, 1032, 62)
-        val scroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        subtitleRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(8), px(6), px(8), px(6)) }
+        val scroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false; clipToPadding = false }
+        subtitleRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(8), px(6), px(8), px(6)); clipChildren = false }
         scroll.addView(subtitleRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
         put(subtitleBar, scroll, 10, 3, 850, 56)
         put(subtitleBar, sized(Ui.text(c, "الترجمة:  CC", 15f, Ui.TEXT, true), 21).apply { gravity = Gravity.CENTER }, 858, 0, 172, 62)
@@ -449,27 +456,14 @@ class MainActivity : Activity() {
         if (DiscSession.mediaKind == "DVD-Video" && DiscSession.titles.isNotEmpty()) items += "📀  قائمة القرص الأصلية" to { playDiscMenu() }
         if (DiscSession.titles.isNotEmpty() && DiscSession.scsi != null) items += "💾  نسخ القرص إلى فلاشة / هارديسك" to { askRip() }
         if (DiscSession.mediaKind != "Audio CD") items += "✎  اسم الفيلم" to { askName() }
-        items += "🌍  ضبط منطقة DVD" to { askRegion() }
+        if (DiscSession.scsi != null) items += "🌍  ضبط منطقة DVD" to { askRegion() }
         items += "⏏  إخراج القرص" to { eject() }
         items += "↻  إعادة الفحص" to { rescan() }
         items += "🩺  تشخيص القارئ" to { startActivity(Intent(this, DiagActivity::class.java)) }
-        items += "🔑  مفتاح صور TMDB (اختياري)" to { askKey("tmdb", "مفتاح TMDB API v3 (اختياري)") { if (currentTitleName.isNotBlank()) lookup(currentTitleName) } }
-        items += "🔑  مفتاح OpenSubtitles.com (اختياري)" to { askKey("opensubtitles", "مفتاح OpenSubtitles.com API (مجاني من opensubtitles.com/consumers)") {} }
-        if (Library.list(this).isNotEmpty()) items += "🗑  مسح سجل «شوهد مؤخراً»" to {
-            Library.list(this).forEach { Library.remove(this, it.label) }; refreshLibrary()
-        }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("الإعدادات")
+        items += "📁  تشغيل من الفلاشة" to { startActivity(Intent(this, FileBrowserActivity::class.java)) }
+        items += "⚙  إعدادات البرنامج" to { startActivity(Intent(this, SettingsActivity::class.java)) }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("القرص والإعدادات")
             .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
-    }
-
-    private fun askKey(pref: String, title: String, then: () -> Unit) {
-        val input = EditText(this).apply {
-            setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(getSharedPreferences("artwork", 0).getString(pref, ""))
-        }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title).setView(input)
-            .setPositiveButton("حفظ") { _, _ -> getSharedPreferences("artwork", 0).edit().putString(pref, input.text.toString().trim()).apply(); then() }
-            .setNegativeButton("إلغاء", null).show()
     }
 
     // ------------------------------------------------------------ DVD menu / copy
@@ -542,7 +536,7 @@ class MainActivity : Activity() {
         subtitleRow.removeAllViews()
         val langs = listOf("إيقاف") + t.subs.map { it.substringBefore(" ·") }.distinct() +
             (if (OnlineSubs.saved(this, t) != null) listOf("المحمّلة") else emptyList())
-        if (subtitleLanguage !in langs) subtitleLanguage = if ("العربية" in langs) "العربية" else "إيقاف"
+        if (subtitleLanguage !in langs) subtitleLanguage = AppPrefs.defaultSubs(this).let { d -> if (d in langs) d else if ("العربية" in langs && d != "إيقاف") "العربية" else "إيقاف" }
         langs.forEach { lang ->
             val button = action(if (lang == subtitleLanguage) "$lang ✓" else lang, 20, lang == subtitleLanguage) {
                 subtitleLanguage = lang
@@ -899,17 +893,31 @@ class MainActivity : Activity() {
         DiscSession.titles.forEachIndexed { i, t -> t.id = i + 1 }
         showTitles()
         intent.getStringExtra("play_url")?.let { url ->
-            startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, 1).putExtra("url", url))
+            startActivity(Intent(this, PlayerActivity::class.java).putExtras(intent).putExtra(PlayerActivity.EXTRA_VTS, 1).putExtra("url", url))
         }
     }
 
     // ----------------------------------------------------------- USB flow
 
-    private fun connect() {
+    /**
+     * Opening a device for SCSI detaches Android's own storage driver, which would unmount a USB stick.
+     * So: devices already found not to be drives are skipped, drive-looking ones go first, and while a
+     * stick is mounted only drive-looking devices are tried (a full search needs "إعادة الفحص").
+     */
+    private fun connect(searchAll: Boolean = false) {
         if (DiscSession.scsi != null) { waitAndLoad(); return }
         pending.clear()
-        pending.addAll(usb.deviceList.values.filter { UsbScsi.hasMassStorage(it) })
-        if (pending.isEmpty()) { showNoDrive(); return }
+        val storage = getSharedPreferences("usb", 0).getStringSet("storage", emptySet()) ?: emptySet()
+        val all = usb.deviceList.values.filter { UsbScsi.hasMassStorage(it) && usbId(it) !in storage }
+        val stickMounted = removableMounted()
+        val list = all.sortedByDescending { looksOptical(it) }.filter { searchAll || !stickMounted || looksOptical(it) }
+        pending.addAll(list)
+        if (pending.isEmpty()) {
+            if (all.isNotEmpty() || stickMounted) setStatus("🔌", "وصّل قارئ الأقراص",
+                "الفلاشة موصّلة وتقدر تشغّل منها من زر «الفلاشة».\nإذا وصّلت قارئ وما ظهر، اضغط إعادة الفحص.", false)
+            else showNoDrive()
+            return
+        }
         setStatus("🔍", "جاري البحث عن القارئ…", "", true)
         nextDevice()
     }
@@ -928,10 +936,27 @@ class MainActivity : Activity() {
         usb.requestPermission(d, pi)
     }
 
+    private fun usbId(d: UsbDevice) = "%04x:%04x".f(d.vendorId, d.productId)
+
+    private fun looksOptical(d: UsbDevice): Boolean {
+        val n = listOfNotNull(d.manufacturerName, d.productName).joinToString(" ").lowercase()
+        return Regex("dvd|cd-?r|bd-?r|blu|optical|odd|writer|burner|recorder|super ?multi|tsst|hl-dt|pioneer|lite-?on|asus|slim").containsMatchIn(n)
+    }
+
+    private fun removableMounted(): Boolean = Build.VERSION.SDK_INT >= 24 && runCatching {
+        getSystemService(android.os.storage.StorageManager::class.java).storageVolumes.any { it.isRemovable && it.state == android.os.Environment.MEDIA_MOUNTED }
+    }.getOrDefault(false)
+
     private fun probe(device: UsbDevice) {
         worker.execute {
             val s = runCatching { UsbScsi.open(usb, device) }.getOrNull()
-            if (s == null) { runOnUiThread { nextDevice() }; return@execute }
+            if (s == null) {
+                // Not a CD/DVD/BD drive (USB stick or hard disk): never open it again.
+                val p = getSharedPreferences("usb", 0)
+                p.edit().putStringSet("storage", (p.getStringSet("storage", emptySet()) ?: emptySet()) + usbId(device)).apply()
+                DLog.add("usb ${usbId(device)} is not an optical drive, skipped from now on")
+                runOnUiThread { nextDevice() }; return@execute
+            }
             DiscSession.scsi = s
             pending.clear()
             waitAndLoadOnWorker(generation)
@@ -1033,7 +1058,7 @@ class MainActivity : Activity() {
     private fun rescan() {
         generation++
         worker.execute { DiscSession.closeDisc() }
-        if (DiscSession.scsi == null) connect() else waitAndLoad()
+        if (DiscSession.scsi == null) connect(searchAll = true) else waitAndLoad()
     }
 
     private fun eject() {
