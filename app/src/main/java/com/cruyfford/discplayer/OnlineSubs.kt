@@ -111,10 +111,10 @@ object OnlineSubs {
     /** Search → pick → download → store, all with TV-friendly dialogs. [done] runs on the UI thread. */
     fun pick(a: Activity, query: String, lang: String, t: DiscTitle, done: (File) -> Unit) {
         val q = query.trim()
-        if (q.isEmpty()) { Toast.makeText(a, "اكتب اسم الفيلم أولاً من الإعدادات", Toast.LENGTH_LONG).show(); return }
+        if (q.isEmpty()) { Toast.makeText(a, L.s("اكتب اسم الفيلم أولاً من الإعدادات", "Type the movie name in Settings first"), Toast.LENGTH_LONG).show(); return }
         val waiting = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("جاري البحث عن ترجمة ${if (lang == "ar") "عربية" else "إنجليزية"}…")
-            .setMessage(q).setNegativeButton("إلغاء", null).show()
+            .setTitle(if (L.en) "Searching for ${if (lang == "ar") "Arabic" else "English"} subtitles…" else "جاري البحث عن ترجمة ${if (lang == "ar") "عربية" else "إنجليزية"}…")
+            .setMessage(q).setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
         thread(name = "SubsSearch") {
             val results = runCatching { search(a, q, lang) }.getOrDefault(emptyList())
             a.runOnUiThread {
@@ -122,27 +122,27 @@ object OnlineSubs {
                 waiting.dismiss()
                 if (results.isEmpty()) {
                     AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("ما لقيت ترجمة")
-                        .setMessage("جرّب تكتب اسم الفيلم بالإنجليزي بالضبط من الإعدادات ← اسم الفيلم.\n\n" +
-                            "ولنتائج أكثر أضف مفتاح OpenSubtitles.com المجاني من الإعدادات.")
-                        .setPositiveButton("حسناً", null).show()
+                        .setTitle(L.s("ما لقيت ترجمة", "No subtitles found"))
+                        .setMessage(L.s("جرّب تكتب اسم الفيلم بالإنجليزي بالضبط من الإعدادات ← اسم الفيلم.\n\n", "Try typing the exact English movie name in Settings → Movie name.\n\n") +
+                            L.s("ولنتائج أكثر أضف مفتاح OpenSubtitles.com المجاني من الإعدادات.", "For more results, add a free OpenSubtitles.com key in Settings."))
+                        .setPositiveButton(L.s("حسناً", "OK"), null).show()
                     return@runOnUiThread
                 }
                 val labels = results.map { r -> "${r.name}\n⇩ ${r.downloads}  ·  ${r.format.uppercase()}" }.toTypedArray()
                 AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("اختر الترجمة (${results.size})")
+                    .setTitle(L.s("اختر الترجمة (${results.size})", "Choose subtitles (${results.size})"))
                     .setItems(labels) { _, i -> download(a, results[i], lang, t, done) }
-                    .setNegativeButton("إلغاء", null).show()
+                    .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
             }
         }
     }
 
     private fun download(a: Activity, r: Result, lang: String, t: DiscTitle, done: (File) -> Unit) {
-        Toast.makeText(a, "جاري تحميل الترجمة…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(a, L.s("جاري تحميل الترجمة…", "Downloading subtitles…"), Toast.LENGTH_SHORT).show()
         thread(name = "SubsDownload") {
             val f = runCatching { r.fetch()?.takeIf { it.size > 20 }?.let { store(a, it, r.format, lang) } }.getOrNull()
             a.runOnUiThread {
-                if (f == null) { Toast.makeText(a, "تعذّر تحميل الترجمة، جرّب غيرها", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                if (f == null) { Toast.makeText(a, L.s("تعذّر تحميل الترجمة، جرّب غيرها", "Couldn't download the subtitles, try another one"), Toast.LENGTH_LONG).show(); return@runOnUiThread }
                 remember(a, t, f)
                 done(f)
             }

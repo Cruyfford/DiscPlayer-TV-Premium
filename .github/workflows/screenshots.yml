@@ -135,6 +135,25 @@ jobs:
             sleep 15
             adb exec-out screencap -p > shots/9_file_playing.png
             adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.SettingsActivity --es snap s9_settings_en --el snap_ms 7000
+            sleep 3
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 2
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 10
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es snap s10_home_en --el snap_ms 15000
+            sleep 17
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es play_url "http://10.0.2.2:8000/test.mp4" --es demo_panel subs --es snap s11_player_en --el snap_ms 8000
+            sleep 11
+            adb shell am force-stop com.cruyfford.discplayer.premium
+            adb shell am start -n com.cruyfford.discplayer.premium/com.cruyfford.discplayer.MainActivity --es snap s12_status_en --el snap_ms 7000
+            sleep 9
+            adb shell am force-stop com.cruyfford.discplayer.premium
             adb pull /sdcard/Pictures/DiscPlayerSnaps shots/snaps || true
             adb logcat -d -v time > shots/logcat.txt
       - uses: actions/upload-artifact@v4

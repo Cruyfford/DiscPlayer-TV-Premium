@@ -53,7 +53,7 @@ object Ui {
             textSize = sizeSp
             setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
-            textDirection = View.TEXT_DIRECTION_RTL
+            textDirection = L.textDir
         }
 
     fun button(c: Context, label: String, primary: Boolean, onClick: () -> Unit) =

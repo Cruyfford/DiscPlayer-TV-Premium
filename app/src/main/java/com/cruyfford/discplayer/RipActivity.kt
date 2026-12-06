@@ -45,8 +45,8 @@ class RipActivity : Activity() {
             dirs.forEachIndexed { i, d ->
                 val removable = runCatching { Environment.isExternalStorageRemovable(d) }.getOrDefault(i > 0)
                 val free = runCatching { StatFs(d.path).availableBytes }.getOrDefault(0L)
-                val name = if (removable || i > 0) "💾  فلاشة / هارديسك USB" else "📱  ذاكرة الجهاز"
-                out += Triple("$name  (متاح %.1f GB)".f(free / 1e9), d.absolutePath, false)
+                val name = if (removable || i > 0) L.s("💾  فلاشة / هارديسك USB", "💾  USB stick / hard disk") else L.s("📱  ذاكرة الجهاز", "📱  TV storage")
+                out += Triple(L.s("$name  (متاح %.1f GB)", "$name  (%.1f GB free)").f(free / 1e9), d.absolutePath, false)
             }
             return out
         }
@@ -78,7 +78,7 @@ class RipActivity : Activity() {
                 intArrayOf(Ui.BG_TOP, Ui.BG_BOTTOM))
         }
         root.addView(Ui.text(c, "💿", 64f).apply { gravity = Gravity.CENTER })
-        head = Ui.text(c, "جاري التجهيز…", 28f, bold = true).apply { gravity = Gravity.CENTER }
+        head = Ui.text(c, L.s("جاري التجهيز…", "Getting ready…"), 28f, bold = true).apply { gravity = Gravity.CENTER }
         root.addView(head, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 8) })
         bar = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
@@ -88,20 +88,20 @@ class RipActivity : Activity() {
         root.addView(bar, LinearLayout.LayoutParams(Ui.dp(c, 700), Ui.dp(c, 14)).apply { topMargin = Ui.dp(c, 28) })
         info = Ui.text(c, "", 18f, Ui.SUB).apply { gravity = Gravity.CENTER }
         root.addView(info, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 16) })
-        button = Ui.button(c, "إلغاء النسخ", false) { onBack() }
+        button = Ui.button(c, L.s("إلغاء النسخ", "Cancel copy"), false) { onBack() }
         root.addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 32) })
         setContentView(root)
         button.requestFocus()
 
         val jobs = jobs(intent.getStringExtra(MODE) ?: MODE_MAIN)
-        if (jobs.isEmpty()) { finishWith("ما فيه شي للنسخ", ""); return }
+        if (jobs.isEmpty()) { finishWith(L.s("ما فيه شي للنسخ", "Nothing to copy"), ""); return }
         val total = jobs.sumOf { it.bytes }
         val path = intent.getStringExtra(DEST_PATH)
         val tree = intent.getStringExtra(DEST_TREE)?.let { Uri.parse(it) }
         if (path != null) {
             val free = runCatching { StatFs(path).availableBytes }.getOrDefault(Long.MAX_VALUE)
             if (free < total + 32L * 1024 * 1024) {
-                finishWith("المساحة ما تكفي", "تحتاج %.2f GB والمتاح %.2f GB.".f(total / 1e9, free / 1e9)); return
+                finishWith(L.s("المساحة ما تكفي", "Not enough space"), L.s("تحتاج %.2f GB والمتاح %.2f GB.", "Needs %.2f GB, %.2f GB free.").f(total / 1e9, free / 1e9)); return
             }
         }
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -218,9 +218,9 @@ class RipActivity : Activity() {
         try {
             jobs.forEachIndexed { i, job ->
                 if (cancelled) return@forEachIndexed
-                runOnUiThread { head.text = "جاري النسخ (${i + 1}/${jobs.size})\n${job.name}" }
+                runOnUiThread { head.text = L.s("جاري النسخ", "Copying") + " (${i + 1}/${jobs.size})\n${job.name}" }
                 val (out, file) = open(path, tree, job.name)
-                where = if (path != null) File(file).parent ?: file else "المجلد المختار"
+                where = if (path != null) File(file).parent ?: file else L.s("المجلد المختار", "the chosen folder")
                 out.use { o ->
                     job.write(o) { n ->
                         written += n
@@ -232,19 +232,19 @@ class RipActivity : Activity() {
                             val eta = if (speed > 0) ((total - written) / speed).toLong() * 1000 else 0
                             runOnUiThread {
                                 bar.progress = (written * 1000 / total.coerceAtLeast(1)).toInt()
-                                info.text = "%.2f / %.2f GB  ·  %.1f MB/ث  ·  متبقي %s".f(written / 1e9, total / 1e9, speed / 1e6, Ui.formatTime(eta))
+                                info.text = L.s("%.2f / %.2f GB  ·  %.1f MB/ث  ·  متبقي %s", "%.2f / %.2f GB  ·  %.1f MB/s  ·  %s left").f(written / 1e9, total / 1e9, speed / 1e6, Ui.formatTime(eta))
                             }
                         }
                     }
                 }
                 if (cancelled && path != null) File(file).delete()
             }
-            if (cancelled) finishWith("تم إلغاء النسخ", "")
-            else finishWith("تم النسخ ✓", "حُفظ في: $where\nالمدة: ${Ui.formatTime(System.currentTimeMillis() - started)}")
+            if (cancelled) finishWith(L.s("تم إلغاء النسخ", "Copy cancelled"), "")
+            else finishWith(L.s("تم النسخ ✓", "Copy complete ✓"), L.s("حُفظ في: $where\nالمدة: ", "Saved in: $where\nTime: ") + Ui.formatTime(System.currentTimeMillis() - started))
         } catch (e: Exception) {
             DLog.add("rip failed: $e")
             val big = written >= 4_000_000_000L || (e.message ?: "").contains("EFBIG") || (e.message ?: "").contains("too large", true)
-            finishWith("تعذّر النسخ", if (big) "الفلاشة بنظام FAT32 وما تقبل ملفات أكبر من 4GB.\nاستخدم فلاشة بنظام exFAT أو NTFS، أو انسخ «الفيلم الرئيسي» بدل القرص كامل."
+            finishWith(L.s("تعذّر النسخ", "Copy failed"), if (big) L.s("الفلاشة بنظام FAT32 وما تقبل ملفات أكبر من 4GB.\nاستخدم فلاشة بنظام exFAT أو NTFS، أو انسخ «الفيلم الرئيسي» بدل القرص كامل.", "The USB stick is FAT32, which can't hold files over 4 GB.\nUse an exFAT or NTFS stick, or copy the “main movie” instead of the whole disc.")
                 else (e.message ?: e.toString()))
         } finally {
             running = false
@@ -256,8 +256,8 @@ class RipActivity : Activity() {
         running = false
         head.text = title
         info.text = msg
-        if (title.startsWith("تم النسخ")) bar.progress = 1000
-        button.text = "رجوع"
+        if (title.startsWith(L.s("تم النسخ", "Copy complete"))) bar.progress = 1000
+        button.text = L.s("رجوع", "Back")
         button.setOnClickListener { finish() }
         button.requestFocus()
     }
@@ -265,10 +265,10 @@ class RipActivity : Activity() {
     private fun onBack() {
         if (!running) { finish(); return }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("إيقاف النسخ؟")
-            .setMessage("الملف اللي ما اكتمل بينحذف.")
-            .setPositiveButton("إيقاف") { _, _ -> cancelled = true; info.text = "جاري الإيقاف…" }
-            .setNegativeButton("متابعة النسخ", null).show()
+            .setTitle(L.s("إيقاف النسخ؟", "Stop copying?"))
+            .setMessage(L.s("الملف اللي ما اكتمل بينحذف.", "The unfinished file will be deleted."))
+            .setPositiveButton(L.s("إيقاف", "Stop")) { _, _ -> cancelled = true; info.text = L.s("جاري الإيقاف…", "Stopping…") }
+            .setNegativeButton(L.s("متابعة النسخ", "Keep copying"), null).show()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

@@ -45,10 +45,10 @@ data class DiscTitle(
     val displayName: String get() = when {
         trackName.isNotEmpty() -> trackName
         isFile -> fileName.substringAfterLast('/').substringBeforeLast('.')
-        episode > 0 -> "الحلقة $episode"
-        playAll -> "تشغيل الكل"
-        isMain -> "الفيلم الرئيسي"
-        else -> "عنوان $id"
+        episode > 0 -> L.s("الحلقة $episode", "Episode $episode")
+        playAll -> L.s("تشغيل الكل", "Play all")
+        isMain -> L.s("الفيلم الرئيسي", "Main movie")
+        else -> L.s("عنوان $id", "Title $id")
     }
 }
 
@@ -91,11 +91,17 @@ object DiscSession {
 
     fun refusalReason(): String {
         val r = rpc
-        val disc = discRegions.joinToString("، ").ifBlank { "؟" }
+        val disc = discRegions.joinToString(L.s("، ", ", ")).ifBlank { "?" }
         return if (regionProblem)
-            "منطقة القارئ (${if (r?.unset == true) "غير مضبوطة" else r?.region}) ما تطابق منطقة القرص ($disc).\n\n" +
+            if (L.en) "The drive's region (${if (r?.unset == true) "not set" else r?.region}) doesn't match the disc's region ($disc).\n\n" +
+                "DVD drives refuse to read protected movies from another region. Fix: go back and press \"Set region\" to the disc's region " +
+                "(region changes are limited: ${r?.changesLeft ?: "?"} left)."
+            else "منطقة القارئ (${if (r?.unset == true) "غير مضبوطة" else r?.region}) ما تطابق منطقة القرص ($disc).\n\n" +
                 "قارئات DVD ترفض تقرأ الأفلام المحمية من منطقة ثانية. الحل: ارجع واضغط \"ضبط المنطقة\" على منطقة القرص " +
                 "(تغيير المنطقة محدود: باقي ${r?.changesLeft ?: "?"} مرات)."
+        else if (L.en)
+            "The drive couldn't read the protected parts of the movie (drive region: ${when { r == null -> "?"; !r.rpc2 -> "no lock"; r.unset -> "not set"; else -> r.region }}, disc: $disc).\n\n" +
+                "Try: more power for the drive (connect the second plug or use a powered hub), clean the disc, then try again."
         else
             "القارئ ما قدر يقرأ أجزاء الفيلم المحمية (منطقة القارئ: ${when { r == null -> "؟"; !r.rpc2 -> "بدون قفل"; r.unset -> "غير مضبوطة"; else -> r.region }}، القرص: $disc).\n\n" +
                 "جرّب: كهرباء أقوى للقارئ (وصّل الرأس الثاني أو هب فيه شاحن)، ونظّف القرص، ثم أعد المحاولة."

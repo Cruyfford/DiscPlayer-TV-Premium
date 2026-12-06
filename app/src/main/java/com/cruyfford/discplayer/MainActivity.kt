@@ -143,8 +143,11 @@ class MainActivity : Activity() {
         if (hasFocus) Ui.fullscreen(window)
     }
 
+    private var langVersion = L.version
+
     override fun onResume() {
         super.onResume()
+        if (langVersion != L.version) { langVersion = L.version; recreate(); return }
         resumed = true
         clockTick.run()
         if (heroPanel.visibility == View.VISIBLE) refreshCards() else refreshLibrary()
@@ -274,9 +277,15 @@ class MainActivity : Activity() {
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(size).toFloat())
         includeFontPadding = false
     }
-    private fun put(parent: FrameLayout, v: View, x: Int, y: Int, w: Int, h: Int) {
+    /**
+     * Places [v] on the 1536x864 design canvas. Containers whose tag holds their design width are
+     * mirrored in English, so the Arabic right-to-left composition becomes left-to-right.
+     */
+    private fun put(parent: FrameLayout, v: View, x: Int, y: Int, w: Int, h: Int, mirror: Boolean = true) {
+        val pw = parent.tag as? Int
+        val mx = if (L.en && mirror && pw != null) pw - x - w else x
         parent.addView(v, FrameLayout.LayoutParams(px(w), px(h), Gravity.TOP or Gravity.LEFT).apply {
-            leftMargin = px(x); topMargin = px(y)
+            leftMargin = px(mx); topMargin = px(y)
         })
     }
     private fun glass(v: View, primary: Boolean = false) {
@@ -313,9 +322,9 @@ class MainActivity : Activity() {
         canvas = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false }
         root.addView(canvas, FrameLayout.LayoutParams(px(1536), px(864), Gravity.CENTER))
         bgImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
-        put(canvas, bgImage, 440, 0, 1096, 680)
+        put(canvas, bgImage, if (L.en) 0 else 440, 0, 1096, 680)
         put(canvas, View(c).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF09131F.toInt(), 0xA009131F.toInt(), 0x3309131F))
+            background = GradientDrawable(if (L.en) GradientDrawable.Orientation.RIGHT_LEFT else GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF09131F.toInt(), 0xA009131F.toInt(), 0x3309131F))
         }, 0, 0, 1536, 680)
         put(canvas, View(c).apply {
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xFF09131F.toInt(), 0xD009131F.toInt(), 0x0009131F))
@@ -333,17 +342,17 @@ class MainActivity : Activity() {
         val sb = Ui.row(c).apply { gravity = Gravity.CENTER }
         sb.clipChildren = false; sb.clipToPadding = false; sb.setPadding(dp(12), dp(10), dp(12), dp(10))
         statusPanel.clipChildren = false; statusPanel.clipToPadding = false
-        sb.addView(pill("📁  الفلاشة", 0) { startActivity(Intent(this, FileBrowserActivity::class.java)) })
-        sb.addView(pill("↻  إعادة الفحص", 1) { rescan() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
-        sb.addView(pill("⚙  الإعدادات", 1) { startActivity(Intent(this, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
-        statusEject = pill("⏏  إخراج القرص", 1) { eject() }
+        sb.addView(pill(L.s("📁  الفلاشة", "📁  USB"), 0) { startActivity(Intent(this, FileBrowserActivity::class.java)) })
+        sb.addView(pill(L.s("↻  إعادة الفحص", "↻  Rescan"), 1) { rescan() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+        sb.addView(pill(L.s("⚙  الإعدادات", "⚙  Settings"), 1) { startActivity(Intent(this, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+        statusEject = pill(L.s("⏏  إخراج القرص", "⏏  Eject disc"), 1) { eject() }
         sb.addView(statusEject, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         statusPanel.addView(sb, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
         canvas.addView(statusPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { topMargin = px(90) })
 
 
         heroPanel = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; clipChildren = false }
-        val hero = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false }
+        val hero = FrameLayout(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false; tag = 1536 }
         heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         canvas.addView(heroPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -374,52 +383,53 @@ class MainActivity : Activity() {
         }
         put(hero, discBadge, 448, 285, 420, 41)
         plot = sized(Ui.text(c, "", 16f, 0xFFE5EBF1.toInt()), 23).apply {
-            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = L.startG or Gravity.CENTER_VERTICAL
         }
         put(hero, plot, 448, 339, 900, 66)
-        warning = sized(Ui.text(c, "", 16f, Ui.GOLD, true), 17).apply { maxLines = 1; visibility = View.GONE; gravity = Gravity.RIGHT }
+        warning = sized(Ui.text(c, "", 16f, Ui.GOLD, true), 17).apply { maxLines = 1; visibility = View.GONE; gravity = L.startG }
         put(hero, warning, 448, 409, 1019, 24)
 
-        val settings = action("الإعدادات  ⚙") { showPremiumSettings() }
-        val online = action("الترجمة من الإنترنت  ⇩") { searchOnlineSubtitles() }
-        continueButton = action("متابعة  ◉") { mainTitle()?.let { play(it) } }
-        playButton = action("تشغيل  ▶", 27, true) { mainTitle()?.let { play(it, !AppPrefs.autoResume(this)) } }
-        regionButton = action("ضبط المنطقة") { askRegion() }.apply { visibility = View.GONE }
+        val settings = action(L.s("الإعدادات  ⚙", "⚙  Settings")) { showPremiumSettings() }
+        val online = action(L.s("الترجمة من الإنترنت  ⇩", "⇩  Online subtitles")) { searchOnlineSubtitles() }
+        continueButton = action(L.s("متابعة  ◉", "◉  Resume")) { mainTitle()?.let { play(it) } }
+        playButton = action(L.s("تشغيل  ▶", "▶  Play"), 27, true) { mainTitle()?.let { play(it, !AppPrefs.autoResume(this)) } }
+        regionButton = action(L.s("ضبط المنطقة", "Set region")) { askRegion() }.apply { visibility = View.GONE }
         put(hero, settings, 436, 435, 223, 62)
         put(hero, online, 674, 435, 312, 62)
         put(hero, continueButton, 1001, 435, 213, 62)
         put(hero, playButton, 1229, 435, 239, 62)
         put(hero, regionButton, 1115, 283, 353, 43)
-        menuButton = action("قائمة القرص  ☰", 20) { playDiscMenu() }.apply { visibility = View.GONE }
+        menuButton = action(L.s("قائمة القرص  ☰", "☰  Disc menu"), 20) { playDiscMenu() }.apply { visibility = View.GONE }
         put(hero, menuButton, 884, 283, 216, 43)
 
         val subtitleBar = FrameLayout(c).apply {
             background = GradientDrawable().apply { setColor(0xB51B2834.toInt()); cornerRadius = px(12).toFloat(); setStroke(px(1), 0xFF64717E.toInt()) }
+            tag = 1032
         }
         put(hero, subtitleBar, 436, 524, 1032, 62)
         val scroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; layoutDirection = View.LAYOUT_DIRECTION_LTR; clipChildren = false; clipToPadding = false }
         subtitleRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(8), px(6), px(8), px(6)); clipChildren = false }
         scroll.addView(subtitleRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
         put(subtitleBar, scroll, 10, 3, 850, 56)
-        put(subtitleBar, sized(Ui.text(c, "الترجمة:  CC", 15f, Ui.TEXT, true), 21).apply { gravity = Gravity.CENTER }, 858, 0, 172, 62)
+        put(subtitleBar, sized(Ui.text(c, L.s("الترجمة:  CC", "CC  Subtitles:"), 15f, Ui.TEXT, true), 21).apply { gravity = Gravity.CENTER }, 858, 0, 172, 62)
 
-        extrasHeader = sized(Ui.text(c, "عناوين أخرى في القرص  ▤", 17f, Ui.TEXT, true), 26).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL }
+        extrasHeader = sized(Ui.text(c, L.s("عناوين أخرى في القرص  ▤", "▤  More titles on this disc"), 17f, Ui.TEXT, true), 26).apply { gravity = L.startG or Gravity.CENTER_VERTICAL }
         put(hero, extrasHeader, 78, 615, 1390, 48)
         val hs = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; clipChildren = false; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         extrasRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(5), px(8), px(5), px(8)); clipChildren = false }
         hs.addView(extrasRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
         put(hero, hs, 76, 671, 1380, 164)
-        put(hero, action("‹", 30) { hs.smoothScrollBy(-px(550), 0) }, 28, 726, 44, 44)
-        put(hero, action("›", 30) { hs.smoothScrollBy(px(550), 0) }, 1466, 726, 44, 44)
+        put(hero, action("‹", 30) { hs.smoothScrollBy(-px(550), 0) }, 28, 726, 44, 44, mirror = false)
+        put(hero, action("›", 30) { hs.smoothScrollBy(px(550), 0) }, 1466, 726, 44, 44, mirror = false)
 
         val header = FrameLayout(c)
         put(canvas, header, 0, 0, 1536, 88)
         put(header, ImageView(c).apply { setImageResource(R.mipmap.ic_launcher) }, 48, 15, 63, 63)
         put(header, sized(Ui.text(c, "DiscPlayer-TV", 20f, Ui.TEXT, true), 30).apply { gravity = Gravity.LEFT; textDirection = View.TEXT_DIRECTION_LTR }, 130, 13, 280, 40)
-        put(header, sized(Ui.text(c, "مشغّل الأقراص", 16f), 22).apply { gravity = Gravity.LEFT }, 132, 49, 270, 29)
+        put(header, sized(Ui.text(c, L.s("مشغّل الأقراص", "Disc Player"), 16f), 22).apply { gravity = Gravity.LEFT }, 132, 49, 270, 29)
         discTypeChip = sized(Ui.text(c, "DiscPlayer", 15f, Ui.TEXT, true), 20).apply { gravity = Gravity.CENTER; background = Ui.rounded(c, 0x991D2935.toInt(), 22, 0xFF637080.toInt(), 1) }
         put(header, discTypeChip, 927, 20, 200, 42)
-        driveChip = sized(Ui.text(c, "لا يوجد قارئ", 15f, Ui.SUB, true), 20).apply { gravity = Gravity.CENTER; maxLines = 1; background = Ui.rounded(c, 0x99142D27.toInt(), 22, 0xFF399F61.toInt(), 1) }
+        driveChip = sized(Ui.text(c, L.s("لا يوجد قارئ", "No drive"), 15f, Ui.SUB, true), 20).apply { gravity = Gravity.CENTER; maxLines = 1; background = Ui.rounded(c, 0x99142D27.toInt(), 22, 0xFF399F61.toInt(), 1) }
         put(header, driveChip, 1146, 20, 210, 42)
         clock = sized(Ui.text(c, "", 18f, Ui.TEXT, true), 24).apply { gravity = Gravity.CENTER }
         put(header, clock, 1375, 20, 130, 42)
@@ -427,7 +437,7 @@ class MainActivity : Activity() {
         put(header, regionChip, 440, 26, 470, 30)
 
         // "شوهد مؤخراً": discs played before, shown while no disc is in the drive.
-        libraryHeader = sized(Ui.text(c, "شوهد مؤخراً  ⟲", 17f, Ui.TEXT, true), 26).apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        libraryHeader = sized(Ui.text(c, L.s("شوهد مؤخراً  ⟲", "⟲  Recently watched"), 17f, Ui.TEXT, true), 26).apply { gravity = L.startG or Gravity.CENTER_VERTICAL; visibility = View.GONE }
         put(canvas, libraryHeader, 78, 610, 1390, 44)
         libraryScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; clipChildren = false; layoutDirection = View.LAYOUT_DIRECTION_LTR; visibility = View.GONE }
         libraryRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(px(5), px(8), px(5), px(8)); clipChildren = false }
@@ -453,24 +463,24 @@ class MainActivity : Activity() {
 
     private fun showPremiumSettings() {
         val items = mutableListOf<Pair<String, () -> Unit>>()
-        if (DiscSession.mediaKind == "DVD-Video" && DiscSession.titles.isNotEmpty()) items += "📀  قائمة القرص الأصلية" to { playDiscMenu() }
-        if (DiscSession.titles.isNotEmpty() && DiscSession.scsi != null) items += "💾  نسخ القرص إلى فلاشة / هارديسك" to { askRip() }
-        if (DiscSession.mediaKind != "Audio CD") items += "✎  اسم الفيلم" to { askName() }
-        if (DiscSession.scsi != null) items += "🌍  ضبط منطقة DVD" to { askRegion() }
-        items += "⏏  إخراج القرص" to { eject() }
-        items += "↻  إعادة الفحص" to { rescan() }
-        items += "🩺  تشخيص القارئ" to { startActivity(Intent(this, DiagActivity::class.java)) }
-        items += "📁  تشغيل من الفلاشة" to { startActivity(Intent(this, FileBrowserActivity::class.java)) }
-        items += "⚙  إعدادات البرنامج" to { startActivity(Intent(this, SettingsActivity::class.java)) }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("القرص والإعدادات")
+        if (DiscSession.mediaKind == "DVD-Video" && DiscSession.titles.isNotEmpty()) items += L.s("📀  قائمة القرص الأصلية", "📀  Original disc menu") to { playDiscMenu() }
+        if (DiscSession.titles.isNotEmpty() && DiscSession.scsi != null) items += L.s("💾  نسخ القرص إلى فلاشة / هارديسك", "💾  Copy the disc to USB / hard disk") to { askRip() }
+        if (DiscSession.mediaKind != "Audio CD") items += L.s("✎  اسم الفيلم", "✎  Movie name") to { askName() }
+        if (DiscSession.scsi != null) items += L.s("🌍  ضبط منطقة DVD", "🌍  Set DVD region") to { askRegion() }
+        items += L.s("⏏  إخراج القرص", "⏏  Eject disc") to { eject() }
+        items += L.s("↻  إعادة الفحص", "↻  Rescan") to { rescan() }
+        items += L.s("🩺  تشخيص القارئ", "🩺  Drive diagnostics") to { startActivity(Intent(this, DiagActivity::class.java)) }
+        items += L.s("📁  تشغيل من الفلاشة", "📁  Play from USB") to { startActivity(Intent(this, FileBrowserActivity::class.java)) }
+        items += L.s("⚙  إعدادات البرنامج", "⚙  App settings") to { startActivity(Intent(this, SettingsActivity::class.java)) }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(L.s("القرص والإعدادات", "Disc & settings"))
             .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
     }
 
     // ------------------------------------------------------------ DVD menu / copy
 
     private fun playDiscMenu() {
-        if (!DiscImage.supported) { Toast.makeText(this, "قائمة القرص تحتاج أندرويد 8 أو أحدث", Toast.LENGTH_LONG).show(); return }
-        if (DiscSession.keyRanges.isEmpty()) { Toast.makeText(this, "هذا القرص ما فيه قائمة DVD", Toast.LENGTH_LONG).show(); return }
+        if (!DiscImage.supported) { Toast.makeText(this, L.s("قائمة القرص تحتاج أندرويد 8 أو أحدث", "Disc menus need Android 8 or newer"), Toast.LENGTH_LONG).show(); return }
+        if (DiscSession.keyRanges.isEmpty()) { Toast.makeText(this, L.s("هذا القرص ما فيه قائمة DVD", "This disc has no DVD menu"), Toast.LENGTH_LONG).show(); return }
         startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_MENU, true))
     }
 
@@ -478,16 +488,16 @@ class MainActivity : Activity() {
         val modes = ArrayList<Pair<String, String>>()
         when {
             DiscSession.mediaKind == "DVD-Video" -> {
-                modes += "القرص كامل (ISO) — مع القوائم والإضافات، %.1f GB".f(DiscSession.volumeSectors * 2048 / 1e9) to RipActivity.MODE_ISO
-                mainTitle()?.let { modes += "الفيلم الرئيسي فقط (MPG) — %.1f GB، كل الأصوات والترجمات".f(it.sizeBytes / 1e9) to RipActivity.MODE_MAIN }
-                if (DiscSession.titles.size > 1) modes += "كل العناوين (ملف MPG لكل عنوان)" to RipActivity.MODE_ALL
+                modes += L.s("القرص كامل (ISO) — مع القوائم والإضافات، %.1f GB", "Whole disc (ISO) — with menus and extras, %.1f GB").f(DiscSession.volumeSectors * 2048 / 1e9) to RipActivity.MODE_ISO
+                mainTitle()?.let { modes += L.s("الفيلم الرئيسي فقط (MPG) — %.1f GB، كل الأصوات والترجمات", "Main movie only (MPG) — %.1f GB, all audio and subtitles").f(it.sizeBytes / 1e9) to RipActivity.MODE_MAIN }
+                if (DiscSession.titles.size > 1) modes += L.s("كل العناوين (ملف MPG لكل عنوان)", "All titles (one MPG per title)") to RipActivity.MODE_ALL
             }
-            DiscSession.titles.any { it.audioCd } -> modes += "كل المقاطع (WAV بجودة القرص)" to RipActivity.MODE_ALL
-            else -> modes += "كل الملفات" to RipActivity.MODE_ALL
+            DiscSession.titles.any { it.audioCd } -> modes += L.s("كل المقاطع (WAV بجودة القرص)", "All tracks (WAV, disc quality)") to RipActivity.MODE_ALL
+            else -> modes += L.s("كل الملفات", "All files") to RipActivity.MODE_ALL
         }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("وش تبي تنسخ؟")
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(L.s("وش تبي تنسخ؟", "What do you want to copy?"))
             .setItems(modes.map { it.first }.toTypedArray()) { _, i -> askRipDestination(modes[i].second) }
-            .setNegativeButton("إلغاء", null).show()
+            .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
     }
 
     private var pendingRipMode = ""
@@ -496,19 +506,19 @@ class MainActivity : Activity() {
         val dests = RipActivity.destinations(this)
         val labels = dests.map { it.first }.toMutableList()
         val canPick = RipActivity.canPickFolder(this)
-        if (canPick) labels += "📁  اختيار مجلد آخر…"
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("وين تبي تحفظ النسخة؟")
+        if (canPick) labels += L.s("📁  اختيار مجلد آخر…", "📁  Choose another folder…")
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(L.s("وين تبي تحفظ النسخة؟", "Where should the copy go?"))
             .setItems(labels.toTypedArray()) { _, i ->
                 if (i < dests.size) {
-                    if (i > 0 || dests.size == 1) Toast.makeText(this, "تنحفظ في Android/data/${packageName}/files/DiscPlayer\nانقلها لمكان ثاني قبل حذف التطبيق", Toast.LENGTH_LONG).show()
+                    if (i > 0 || dests.size == 1) Toast.makeText(this, L.s("تنحفظ في Android/data/${packageName}/files/DiscPlayer\nانقلها لمكان ثاني قبل حذف التطبيق", "Saved in Android/data/${packageName}/files/DiscPlayer\nMove it elsewhere before uninstalling the app"), Toast.LENGTH_LONG).show()
                     startActivity(Intent(this, RipActivity::class.java).putExtra(RipActivity.MODE, mode).putExtra(RipActivity.DEST_PATH, dests[i].second))
                 } else {
                     pendingRipMode = mode
                     runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 41) }
-                        .onFailure { Toast.makeText(this, "اختيار المجلد غير متاح على هذا الجهاز", Toast.LENGTH_LONG).show() }
+                        .onFailure { Toast.makeText(this, L.s("اختيار المجلد غير متاح على هذا الجهاز", "Choosing a folder isn't available on this TV"), Toast.LENGTH_LONG).show() }
                 }
             }
-            .setNegativeButton("إلغاء", null).show()
+            .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
     }
 
     @Deprecated("Activity result")
@@ -523,14 +533,14 @@ class MainActivity : Activity() {
     private fun searchOnlineSubtitles() {
         val main = mainTitle() ?: return
         val query = if (main.isFile) main.displayName else currentTitleName.ifBlank { movieTitle.text.toString() }
-        val langs = arrayOf("ترجمة عربية", "ترجمة إنجليزية")
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("تحميل ترجمة لـ «$query»")
+        val langs = arrayOf(L.s("ترجمة عربية", "Arabic subtitles"), L.s("ترجمة إنجليزية", "English subtitles"))
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(L.s("تحميل ترجمة لـ «$query»", "Subtitles for “$query”"))
             .setItems(langs) { _, i ->
                 OnlineSubs.pick(this, query, if (i == 0) "ar" else "en", main) {
-                    Toast.makeText(this, "تم ✓ الترجمة بتشتغل تلقائياً مع الفيلم", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, L.s("تم ✓ الترجمة بتشتغل تلقائياً مع الفيلم", "Done ✓ The subtitles will play automatically with the movie"), Toast.LENGTH_LONG).show()
                     renderSubtitleChoices(main)
                 }
-            }.setNegativeButton("إلغاء", null).show()
+            }.setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
     }
     private fun renderSubtitleChoices(t: DiscTitle) {
         subtitleRow.removeAllViews()
@@ -538,12 +548,12 @@ class MainActivity : Activity() {
             (if (OnlineSubs.saved(this, t) != null) listOf("المحمّلة") else emptyList())
         if (subtitleLanguage !in langs) subtitleLanguage = AppPrefs.defaultSubs(this).let { d -> if (d in langs) d else if ("العربية" in langs && d != "إيقاف") "العربية" else "إيقاف" }
         langs.forEach { lang ->
-            val button = action(if (lang == subtitleLanguage) "$lang ✓" else lang, 20, lang == subtitleLanguage) {
+            val button = action(if (lang == subtitleLanguage) "${L.lang(lang)} ✓" else L.lang(lang), 20, lang == subtitleLanguage) {
                 subtitleLanguage = lang
                 for (i in 0 until subtitleRow.childCount) {
                     val v = subtitleRow.getChildAt(i) as TextView
                     val value = v.tag as String
-                    v.text = if (value == lang) "$value ✓" else value
+                    v.text = if (value == lang) "${L.lang(value)} ✓" else L.lang(value)
                     glass(v, value == lang)
                 }
             }.apply { tag = lang }
@@ -589,9 +599,9 @@ class MainActivity : Activity() {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(e.title)
-                    .setMessage("أدخل القرص في القارئ للمتابعة" + if (e.progress in 0.02f..0.97f) " من ${(e.progress * 100).toInt()}٪." else ".")
-                    .setPositiveButton("حسناً", null)
-                    .setNeutralButton("إزالة من السجل") { _, _ -> Library.remove(this@MainActivity, e.label); refreshLibrary() }
+                    .setMessage(L.s("أدخل القرص في القارئ للمتابعة", "Insert the disc in the drive to continue") + if (e.progress in 0.02f..0.97f) L.s(" من ${(e.progress * 100).toInt()}٪.", " from ${(e.progress * 100).toInt()}%.") else ".")
+                    .setPositiveButton(L.s("حسناً", "OK"), null)
+                    .setNeutralButton(L.s("إزالة من السجل", "Remove from history")) { _, _ -> Library.remove(this@MainActivity, e.label); refreshLibrary() }
                     .show()
             }
         }
@@ -608,7 +618,7 @@ class MainActivity : Activity() {
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.BOTTOM; setPadding(px(14), px(10), px(14), px(14)) }
         texts.addView(sized(Ui.text(this, e.title, 18f, bold = true), 19).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         val ago = (System.currentTimeMillis() - e.lastPlayed) / 86_400_000L
-        texts.addView(sized(Ui.text(this, when { ago <= 0 -> "اليوم"; ago == 1L -> "أمس"; else -> "قبل $ago يوم" }, 13f, 0xFFC9D1E3.toInt()), 15))
+        texts.addView(sized(Ui.text(this, when { ago <= 0 -> L.s("اليوم", "Today"); ago == 1L -> L.s("أمس", "Yesterday"); else -> L.s("قبل $ago يوم", "$ago days ago") }, 13f, 0xFFC9D1E3.toInt()), 15))
         card.addView(texts, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (e.progress in 0.02f..0.97f) {
             card.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -623,19 +633,19 @@ class MainActivity : Activity() {
 
     private fun updateDriveChip() {
         val s = DiscSession.scsi
-        driveChip.text = if (s != null) "● القارئ متصل" else if (intent.getBooleanExtra("demo", false)) "عرض تجريبي" else "لا يوجد قارئ"
+        driveChip.text = if (s != null) L.s("● القارئ متصل", "● Drive connected") else if (intent.getBooleanExtra("demo", false)) L.s("عرض تجريبي", "Demo") else L.s("لا يوجد قارئ", "No drive")
         driveChip.setTextColor(if (s != null) 0xFF7BE0A0.toInt() else Ui.SUB)
         val r = DiscSession.rpc
         if (s != null && r != null && r.rpc2) {
-            val disc = DiscSession.discRegions.let { if (it.isEmpty() || it.size >= 8) "كل المناطق" else it.joinToString("، ") }
-            regionChip.text = "🌍  منطقة القارئ: ${if (r.unset) "غير مضبوطة" else r.region}  ·  القرص: $disc"
+            val disc = DiscSession.discRegions.let { if (it.isEmpty() || it.size >= 8) L.s("كل المناطق", "All regions") else it.joinToString(L.s("، ", ", ")) }
+            regionChip.text = L.s("🌍  منطقة القارئ: ${if (r.unset) "غير مضبوطة" else r.region}  ·  القرص: $disc", "🌍  Drive region: ${if (r.unset) "not set" else r.region}  ·  Disc: $disc")
             regionChip.setTextColor(if (DiscSession.regionProblem) Ui.GOLD else Ui.SUB)
             regionChip.visibility = View.VISIBLE
         } else regionChip.visibility = View.GONE
     }
 
     private fun showNoDrive() =
-        setStatus("🔌", "وصّل قارئ الأقراص", "وصّل القارئ بمنفذ USB في التلفاز. إذا كان الكيبل برأسين وصّل الاثنين.", false)
+        setStatus("🔌", L.s("وصّل قارئ الأقراص", "Connect the disc drive"), L.s("وصّل القارئ بمنفذ USB في التلفاز. إذا كان الكيبل برأسين وصّل الاثنين.", "Plug the drive into a USB port on the TV. If the cable has two plugs, connect both."), false)
 
     private fun showTitles() = runOnUiThread {
         val main = mainTitle() ?: return@runOnUiThread
@@ -650,11 +660,11 @@ class MainActivity : Activity() {
         val name = if (main.isFile) null else MovieLookup.savedName(this, label) ?: MovieLookup.cleanLabel(label)
         val eps = DiscSession.titles.count { it.episode > 0 }
         discBadge.text = listOfNotNull(
-            if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  ${DiscSession.mediaKind} · تم العثور على القرص",
-            if (eps > 0) "$eps حلقات" else null,
+            if (DiscSession.encrypted) L.s("📀  DVD أصلي · تم فك الحماية", "📀  Original DVD · Protection removed") else L.s("📀  ${DiscSession.mediaKind} · تم العثور على القرص", "📀  ${DiscSession.mediaKind} · Disc found"),
+            if (eps > 0) L.s("$eps حلقات", "$eps episodes") else null,
         ).joinToString("  ·  ")
-        playButton.text = if (eps > 0) "▶   الحلقة 1" else "▶   تشغيل"
-        movieTitle.text = if (main.isFile) main.displayName else (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
+        playButton.text = if (eps > 0) L.s("▶   الحلقة 1", "▶   Episode 1") else L.s("▶   تشغيل", "▶   Play")
+        movieTitle.text = if (main.isFile) main.displayName else (name ?: label.replace('_', ' ')).ifBlank { L.s("فيلم DVD", "DVD movie") }.titleCase()
         currentTitleName = name ?: movieTitle.text.toString()
         plot.text = ""
         arTitle.text = movieTitle.text
@@ -669,7 +679,9 @@ class MainActivity : Activity() {
 
         if (DiscSession.regionProblem) {
             val r = DiscSession.rpc
-            warning.text = "⚠  منطقة القارئ ${if (r?.unset == true) "غير مضبوطة" else "${r?.region}"} والقرص للمنطقة " +
+            warning.text = if (L.en) "⚠  Drive region ${if (r?.unset == true) "not set" else "${r?.region}"}, disc is region " +
+                "${DiscSession.discRegions.joinToString(", ")}. Set it or the movie won't play."
+            else "⚠  منطقة القارئ ${if (r?.unset == true) "غير مضبوطة" else "${r?.region}"} والقرص للمنطقة " +
                 "${DiscSession.discRegions.joinToString("، ")}. اضبطها وإلا الفيلم ما يشتغل."
             warning.visibility = View.VISIBLE
             regionButton.visibility = View.VISIBLE
@@ -678,7 +690,7 @@ class MainActivity : Activity() {
             regionButton.visibility = View.GONE
         }
 
-        extrasHeader.text = if (eps > 0) "الحلقات" else "عناوين أخرى في القرص"
+        extrasHeader.text = if (eps > 0) L.s("الحلقات", "Episodes") else L.s("عناوين أخرى في القرص", "More titles on this disc")
         refreshCards()
 
         (if (DiscSession.regionProblem) regionButton else playButton).requestFocus()
@@ -709,7 +721,7 @@ class MainActivity : Activity() {
                 currentTitleName = album.title
                 plot.text = tracks.take(6).joinToString("  ·  ") { "${it.id}. ${it.displayName}" } + if (tracks.size > 6) "  …" else ""
                 metaRow.removeAllViews()
-                listOfNotNull(album.year.takeIf { it.isNotBlank() }, "${tracks.size} مقطع",
+                listOfNotNull(album.year.takeIf { it.isNotBlank() }, L.s("${tracks.size} مقطع", "${tracks.size} tracks"),
                     "⏱ ${Ui.formatTime(tracks.sumOf { it.durationMs })}").forEach {
                     metaRow.addView(sized(chip(it), 21), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = px(12) })
                 }
@@ -794,8 +806,8 @@ class MainActivity : Activity() {
     private fun refreshCards() {
         val main = mainTitle() ?: return
         val r = Resume.get(this, main)
-        playButton.text = "تشغيل  ▶"
-        continueButton.text = if (r > 0) "متابعة  ◉" else "متابعة  ◉"
+        playButton.text = L.s("تشغيل  ▶", "▶  Play")
+        continueButton.text = if (r > 0) L.s("متابعة  ◉", "◉  Resume") else L.s("متابعة  ◉", "◉  Resume")
         continueButton.isEnabled = r > 0
         continueButton.isFocusable = r > 0
         continueButton.alpha = if (r > 0) 1f else .55f
@@ -856,9 +868,9 @@ class MainActivity : Activity() {
             setSelectAllOnFocus(true)
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("اكتب اسم الفيلم (بالإنجليزي) لجلب صورته")
+            .setTitle(L.s("اكتب اسم الفيلم (بالإنجليزي) لجلب صورته", "Type the movie name (in English) to fetch its artwork"))
             .setView(input)
-            .setPositiveButton("بحث") { _, _ ->
+            .setPositiveButton(L.s("بحث", "Search")) { _, _ ->
                 val n = input.text.toString().trim()
                 if (n.isNotEmpty()) {
                     MovieLookup.saveName(this, DiscSession.label, n)
@@ -866,7 +878,7 @@ class MainActivity : Activity() {
                     lookup(n)
                 }
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton(L.s("إلغاء", "Cancel"), null)
             .show()
     }
 
@@ -913,12 +925,12 @@ class MainActivity : Activity() {
         val list = all.sortedByDescending { looksOptical(it) }.filter { searchAll || !stickMounted || looksOptical(it) }
         pending.addAll(list)
         if (pending.isEmpty()) {
-            if (all.isNotEmpty() || stickMounted) setStatus("🔌", "وصّل قارئ الأقراص",
-                "الفلاشة موصّلة وتقدر تشغّل منها من زر «الفلاشة».\nإذا وصّلت قارئ وما ظهر، اضغط إعادة الفحص.", false)
+            if (all.isNotEmpty() || stickMounted) setStatus("🔌", L.s("وصّل قارئ الأقراص", "Connect the disc drive"),
+                L.s("الفلاشة موصّلة وتقدر تشغّل منها من زر «الفلاشة».\nإذا وصّلت قارئ وما ظهر، اضغط إعادة الفحص.", "A USB stick is connected; play from it with the “USB” button.\nIf you connected a drive and it doesn't show up, press Rescan."), false)
             else showNoDrive()
             return
         }
-        setStatus("🔍", "جاري البحث عن القارئ…", "", true)
+        setStatus("🔍", L.s("جاري البحث عن القارئ…", "Looking for the drive…"), "", true)
         nextDevice()
     }
 
@@ -926,11 +938,11 @@ class MainActivity : Activity() {
         val d = pending.removeFirstOrNull()
         if (d == null) {
             if (DiscSession.scsi == null)
-                setStatus("⚠️", "ما لقيت قارئ أقراص", "تأكد من توصيل القارئ ووافق على صلاحية USB، ثم اضغط إعادة الفحص.", false)
+                setStatus("⚠️", L.s("ما لقيت قارئ أقراص", "No disc drive found"), L.s("تأكد من توصيل القارئ ووافق على صلاحية USB، ثم اضغط إعادة الفحص.", "Check the drive is connected and allow the USB permission, then press Rescan."), false)
             return
         }
         if (usb.hasPermission(d)) { probe(d); return }
-        setStatus("🔐", "اسمح للتطبيق باستخدام القارئ", "اضغط \"موافق\" في الرسالة اللي ظهرت.", true)
+        setStatus("🔐", L.s("اسمح للتطبيق باستخدام القارئ", "Allow the app to use the drive"), L.s("اضغط \"موافق\" في الرسالة اللي ظهرت.", "Press \"OK\" in the message that appeared."), true)
         val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pi = PendingIntent.getBroadcast(this, 0, Intent(ACTION_PERMISSION).setPackage(packageName), flags)
         usb.requestPermission(d, pi)
@@ -971,12 +983,12 @@ class MainActivity : Activity() {
     /** Waits for a disc, unlocks it and lists its titles. Runs on [worker]. */
     private fun waitAndLoadOnWorker(gen: Int) {
         val s = DiscSession.scsi ?: return
-        setStatus("⏳", "جاري تجهيز القارئ…", "", true)
+        setStatus("⏳", L.s("جاري تجهيز القارئ…", "Preparing the drive…"), "", true)
         while (!destroyed && gen == generation) {
             when (s.testUnitReady()) {
                 UsbScsi.Ready.READY -> break
-                UsbScsi.Ready.NO_DISC -> setStatus("💿", "أدخل قرص الفيلم", "أدخل قرص فيديو أو صوت أو بيانات في القارئ.", false)
-                UsbScsi.Ready.BUSY -> setStatus("⏳", "جاري قراءة القرص…", "القارئ يدوّر القرص، لحظات.", true)
+                UsbScsi.Ready.NO_DISC -> setStatus("💿", L.s("أدخل قرص الفيلم", "Insert a disc"), L.s("أدخل قرص فيديو أو صوت أو بيانات في القارئ.", "Insert a video, audio or data disc in the drive."), false)
+                UsbScsi.Ready.BUSY -> setStatus("⏳", L.s("جاري قراءة القرص…", "Reading the disc…"), L.s("القارئ يدوّر القرص، لحظات.", "The drive is spinning up, one moment."), true)
                 UsbScsi.Ready.GONE -> { DiscSession.reset(); showNoDrive(); return }
             }
             Thread.sleep(1000)
@@ -998,7 +1010,7 @@ class MainActivity : Activity() {
                 val cdLabel = MusicBrainz.discId(toc)?.let { "AUDIO_CD_" + it.take(8).uppercase() } ?: "AUDIO_CD"
                 DiscSession.loadFiles("Audio CD", cdLabel, tracks.map { (n, extent) ->
                     DiscTitle(0, listOf(extent), extent.sectors * 1000 / 75, emptyList(), emptyList(),
-                        fileName = "المقطع $n.wav", audioCd = true)
+                        fileName = L.s("المقطع $n.wav", "Track $n.wav"), audioCd = true)
                 })
                 DiscSession.cdToc = toc
                 showTitles()
@@ -1011,9 +1023,9 @@ class MainActivity : Activity() {
         DLog.add("disc regions: ${DiscSession.discRegions}")
 
         s.limitSpeed()
-        setStatus("🔓", "جاري فتح القرص…", "التعرف على القرص وفك حماية الأفلام الأصلية.", true)
+        setStatus("🔓", L.s("جاري فتح القرص…", "Opening the disc…"), L.s("التعرف على القرص وفك حماية الأفلام الأصلية.", "Identifying the disc and removing movie protection."), true)
         if (!DvdNative.nativeOpen(s)) {
-            setStatus("⚠️", "تعذّر فتح القرص", DvdNative.nativeError(), false)
+            setStatus("⚠️", L.s("تعذّر فتح القرص", "Couldn't open the disc"), DvdNative.nativeError(), false)
             return
         }
         try {
@@ -1022,11 +1034,11 @@ class MainActivity : Activity() {
             Log.e(TAG, "parse failed", e)
             DLog.add("parse failed: ${e.message}")
             DiscSession.closeDisc()
-            setStatus("⚠️", "هذا ليس قرص أفلام DVD", "لم يتم العثور على وسائط مدعومة أو تعذرت القراءة. (${e.message})", false)
+            setStatus("⚠️", L.s("هذا ليس قرص أفلام DVD", "This is not a DVD movie disc"), L.s("لم يتم العثور على وسائط مدعومة أو تعذرت القراءة. (${e.message})", "No supported media found, or the disc couldn't be read. (${e.message})"), false)
             return
         }
         if (DiscSession.titles.isEmpty()) {
-            setStatus("⚠️", "ما فيه أفلام على القرص", "", false)
+            setStatus("⚠️", L.s("ما فيه أفلام على القرص", "No movies on this disc"), "", false)
             return
         }
         DLog.add("disc '${DiscSession.label}' CSS=${DiscSession.encrypted}, ${DiscSession.titles.size} titles")
@@ -1039,19 +1051,21 @@ class MainActivity : Activity() {
         val regions = DiscSession.discRegions.ifEmpty { listOf(2) }
         val target = if (2 in regions) 2 else regions.first()
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("ضبط منطقة القارئ على $target؟")
-            .setMessage("قارئ DVD يشغّل أفلام منطقة وحدة فقط. هذا القرص للمنطقة ${regions.joinToString("، ")} (الخليج = 2).\n\n" +
+            .setTitle(L.s("ضبط منطقة القارئ على $target؟", "Set the drive region to $target?"))
+            .setMessage(if (L.en) "A DVD drive plays movies of one region only. This disc is region ${regions.joinToString(", ")} (Gulf = 2).\n\n" +
+                "The region can be changed a limited number of times (left: ${r?.changesLeft ?: "?"}). After the last change it is locked for good."
+                else "قارئ DVD يشغّل أفلام منطقة وحدة فقط. هذا القرص للمنطقة ${regions.joinToString("، ")} (الخليج = 2).\n\n" +
                 "تغيير المنطقة مسموح عدد محدود من المرات (المتبقي: ${r?.changesLeft ?: "?"}). بعد آخر مرة تثبت المنطقة نهائياً.")
-            .setPositiveButton("اضبط") { _, _ ->
+            .setPositiveButton(L.s("اضبط", "Set")) { _, _ ->
                 worker.execute {
                     val ok = s.setRegion(target)
                     runOnUiThread {
-                        Toast.makeText(this, if (ok) "تم ضبط المنطقة $target" else "فشل ضبط المنطقة: ${s.senseText()}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, if (ok) L.s("تم ضبط المنطقة $target", "Region set to $target") else L.s("فشل ضبط المنطقة: ${s.senseText()}", "Setting the region failed: ${s.senseText()}"), Toast.LENGTH_LONG).show()
                         rescan()
                     }
                 }
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton(L.s("إلغاء", "Cancel"), null)
             .show()
     }
 
@@ -1064,7 +1078,7 @@ class MainActivity : Activity() {
     private fun eject() {
         val s = DiscSession.scsi ?: return
         generation++
-        setStatus("⏏", "جاري إخراج القرص…", "", true)
+        setStatus("⏏", L.s("جاري إخراج القرص…", "Ejecting the disc…"), "", true)
         worker.execute {
             DiscSession.closeDisc()
             s.loadOrEject(true)

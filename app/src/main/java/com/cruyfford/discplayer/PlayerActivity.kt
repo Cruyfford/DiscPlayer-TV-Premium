@@ -111,7 +111,7 @@ class PlayerActivity : Activity() {
         override fun run() {
             if (nextCard.visibility != View.VISIBLE) return
             if (countdown <= 0) { nextTitle()?.let { openTitle(it) }; return }
-            nextPlayNow.text = "▶  شغّل الآن ($countdown)"
+            nextPlayNow.text = L.s("▶  شغّل الآن ($countdown)", "▶  Play now ($countdown)")
             countdown--
             handler.postDelayed(this, 1000)
         }
@@ -122,10 +122,10 @@ class PlayerActivity : Activity() {
                 DiscSession.playError = null
                 if (::player.isInitialized) player.stop()
                 AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("القارئ رفض قراءة الفيلم")
+                    .setTitle(L.s("القارئ رفض قراءة الفيلم", "The drive refused to read the movie"))
                     .setMessage(msg)
                     .setCancelable(false)
-                    .setPositiveButton("رجوع") { _, _ -> finish() }
+                    .setPositiveButton(L.s("رجوع", "Back")) { _, _ -> finish() }
                     .show()
                 return
             }
@@ -172,7 +172,7 @@ class PlayerActivity : Activity() {
         }
         Ui.fullscreen(window)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); layoutDirection = L.dir }
         val videoLayout = VLCVideoLayout(this)
         root.addView(videoLayout, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if ((title.audioCd && !menuMode) || (filePath?.let { FileBrowserActivity.kind(java.io.File(it)) } == "audio")) buildAlbumArt(root)
@@ -240,13 +240,13 @@ class PlayerActivity : Activity() {
                         handler.post { player.stop(); startMedia() }
                         return@setEventListener
                     }
-                    Toast.makeText(this, if (menuMode) "تعذّر فتح قائمة القرص، شغّل الفيلم مباشرة" else "تعذّر تشغيل الفيلم", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, if (menuMode) L.s("تعذّر فتح قائمة القرص، شغّل الفيلم مباشرة", "Couldn't open the disc menu; play the movie directly") else L.s("تعذّر تشغيل الفيلم", "Couldn't play the movie"), Toast.LENGTH_LONG).show()
                     finish()
                 }
             }
         }
         if (!startMedia()) {
-            Toast.makeText(this, "قائمة القرص تحتاج أندرويد 8 أو أحدث", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L.s("قائمة القرص تحتاج أندرويد 8 أو أحدث", "Disc menus need Android 8 or newer"), Toast.LENGTH_LONG).show()
             finish(); return
         }
         if (!menuMode) showOverlay(true) else overlay.visibility = View.GONE
@@ -367,7 +367,7 @@ class PlayerActivity : Activity() {
                 isIndeterminate = true
                 indeterminateTintList = ColorStateList.valueOf(0xFFE50914.toInt())
             }, LinearLayout.LayoutParams(dp(64), dp(64)))
-            addView(Ui.text(c, if (menuMode) "جاري فتح قائمة القرص…" else "جاري تحميل الفيلم…", 20f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(6)) },
+            addView(Ui.text(c, if (menuMode) L.s("جاري فتح قائمة القرص…", "Opening the disc menu…") else L.s("جاري تحميل الفيلم…", "Loading the movie…"), 20f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(6)) },
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(loadingStats, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(loadingLog, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
@@ -435,7 +435,7 @@ class PlayerActivity : Activity() {
         val top = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(48), dp(28), dp(48), 0) }
         val label = if (filePath != null) java.io.File(filePath!!).parentFile?.name.orEmpty()
             else DiscSession.displayTitle.ifBlank { DiscSession.label.replace('_', ' ') }
-        top.addView(Ui.text(c, if (menuMode) "قائمة القرص" else title.displayName, 26f, bold = true))
+        top.addView(Ui.text(c, if (menuMode) L.s("قائمة القرص", "Disc menu") else title.displayName, 26f, bold = true))
         if (label.isNotBlank()) top.addView(Ui.text(c, label, 16f, Ui.SUB))
         overlay.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
 
@@ -492,15 +492,15 @@ class PlayerActivity : Activity() {
         fun action(text: String, onClick: () -> Unit) = ctrl(text, 17f, 30, onClick).apply {
             setPadding(dp(26), dp(12), dp(26), dp(12))
         }.also { actions.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(16) }) }
-        if (menuMode) action("🏠  قائمة القرص") { goToDiscMenu() }
-        action("💬  الصوت والترجمة") { openPanel("audio") }
-        if (hasChapters()) action("📑  الفصول") { openPanel("chapters") }
-        action("✨  جودة الصورة") { openPanel("picture") }
-        action("⏱  التشغيل") { openPanel("playback") }
-        if (!menuMode && filePath == null && DiscSession.titles.count { it.episode > 0 } > 1) action("☰  الحلقات") { openPanel("episodes") }
-        if (!menuMode && filePath == null && title.audioCd) action("🎵  المقاطع") { openPanel("tracks") }
-        if (filePath != null && playlist.size > 1) action("☰  الملفات") { openPanel("files") }
-        nextBtn = action(if (title.audioCd) "⏭  المقطع التالي" else "⏭  التالي") { if (filePath != null) nextFile()?.let { openFile(it) } else nextTitle()?.let { openTitle(it) } }
+        if (menuMode) action(L.s("🏠  قائمة القرص", "🏠  Disc menu")) { goToDiscMenu() }
+        action(L.s("💬  الصوت والترجمة", "💬  Audio & subtitles")) { openPanel("audio") }
+        if (hasChapters()) action(L.s("📑  الفصول", "📑  Chapters")) { openPanel("chapters") }
+        action(L.s("✨  جودة الصورة", "✨  Picture")) { openPanel("picture") }
+        action(L.s("⏱  التشغيل", "⏱  Playback")) { openPanel("playback") }
+        if (!menuMode && filePath == null && DiscSession.titles.count { it.episode > 0 } > 1) action(L.s("☰  الحلقات", "☰  Episodes")) { openPanel("episodes") }
+        if (!menuMode && filePath == null && title.audioCd) action(L.s("🎵  المقاطع", "🎵  Tracks")) { openPanel("tracks") }
+        if (filePath != null && playlist.size > 1) action(L.s("☰  الملفات", "☰  Files")) { openPanel("files") }
+        nextBtn = action(if (title.audioCd) L.s("⏭  المقطع التالي", "⏭  Next track") else L.s("⏭  التالي", "⏭  Next")) { if (filePath != null) nextFile()?.let { openFile(it) } else nextTitle()?.let { openTitle(it) } }
         nextBtn.visibility = if (nextTitle() != null || nextFile() != null) View.VISIBLE else View.GONE
         bottom.addView(scroller, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         overlay.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -511,7 +511,7 @@ class PlayerActivity : Activity() {
     /** "Skip intro" button and the "next episode in 10" card, both bottom corner like streaming apps. */
     private fun buildSkipAndNext(root: FrameLayout) {
         val c = this
-        skipBtn = ctrl("⏩  تخطي المقدمة", 19f, 12) { skipIntro() }.apply {
+        skipBtn = ctrl(L.s("⏩  تخطي المقدمة", "⏩  Skip intro"), 19f, 12) { skipIntro() }.apply {
             setPadding(dp(30), dp(14), dp(30), dp(14))
             visibility = View.GONE
             background = android.graphics.drawable.StateListDrawable().apply {
@@ -530,14 +530,14 @@ class PlayerActivity : Activity() {
             visibility = View.GONE
             elevation = dp(16).toFloat()
         }
-        nextCard.addView(Ui.text(c, "الحلقة التالية", 15f, Ui.SUB, true))
+        nextCard.addView(Ui.text(c, L.s("الحلقة التالية", "Next episode"), 15f, Ui.SUB, true))
         nextCardTitle = Ui.text(c, "", 24f, bold = true)
         nextCard.addView(nextCardTitle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(14) })
         nextCard.clipChildren = false; nextCard.clipToPadding = false
         val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(dp(6), dp(6), dp(6), dp(6)) }
-        nextPlayNow = ctrl("▶  شغّل الآن", 17f, 10) { nextTitle()?.let { openTitle(it) } }.apply { setPadding(dp(22), dp(10), dp(22), dp(10)) }
+        nextPlayNow = ctrl(L.s("▶  شغّل الآن", "▶  Play now"), 17f, 10) { nextTitle()?.let { openTitle(it) } }.apply { setPadding(dp(22), dp(10), dp(22), dp(10)) }
         row.addView(nextPlayNow)
-        row.addView(ctrl("إلغاء", 17f, 10) { cancelNextEpisode() }.apply { setPadding(dp(22), dp(10), dp(22), dp(10)) },
+        row.addView(ctrl(L.s("إلغاء", "Cancel"), 17f, 10) { cancelNextEpisode() }.apply { setPadding(dp(22), dp(10), dp(22), dp(10)) },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(14) })
         nextCard.addView(row)
         root.addView(nextCard, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
@@ -556,7 +556,7 @@ class PlayerActivity : Activity() {
         }, FrameLayout.LayoutParams(MATCH_PARENT, dp(300), Gravity.BOTTOM))
         val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(60), 0, dp(60), dp(50)) }
         texts.addView(Ui.text(c, if (filePath != null) title.displayName else DiscSession.displayTitle.ifBlank { title.displayName }, 34f, bold = true))
-        texts.addView(Ui.text(c, "⏸  متوقف مؤقتاً — اضغط أي زر للمتابعة", 18f, Ui.SUB))
+        texts.addView(Ui.text(c, L.s("⏸  متوقف مؤقتاً — اضغط أي زر للمتابعة", "⏸  Paused — press any button to continue"), 18f, Ui.SUB))
         saver.addView(texts, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(saver, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
@@ -599,20 +599,20 @@ class PlayerActivity : Activity() {
         panelBody = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(18), 0, dp(18)) }
         scroll.addView(panelBody)
         panel.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        panel.addView(Ui.text(c, "رجوع: إغلاق", 13f, Ui.SUB), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        panel.addView(Ui.text(c, L.s("رجوع: إغلاق", "Back: close"), 13f, Ui.SUB), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         root.addView(panel, FrameLayout.LayoutParams(dp(480), MATCH_PARENT, Gravity.START))
     }
 
     // ------------------------------------------------------------- panel
 
     private fun tabs(): List<Pair<String, String>> {
-        val t = mutableListOf("audio" to "الصوت", "subs" to "الترجمة")
-        if (hasChapters()) t += "chapters" to "الفصول"
-        t += "picture" to "الصورة"
-        t += "playback" to "التشغيل"
-        if (!menuMode && filePath == null && DiscSession.titles.count { it.episode > 0 } > 1) t += "episodes" to "الحلقات"
-        if (!menuMode && filePath == null && title.audioCd) t += "tracks" to "المقاطع"
-        if (filePath != null && playlist.size > 1) t += "files" to "الملفات"
+        val t = mutableListOf("audio" to L.s("الصوت", "Audio"), "subs" to L.s("الترجمة", "Subtitles"))
+        if (hasChapters()) t += "chapters" to L.s("الفصول", "Chapters")
+        t += "picture" to L.s("الصورة", "Picture")
+        t += "playback" to L.s("التشغيل", "Playback")
+        if (!menuMode && filePath == null && DiscSession.titles.count { it.episode > 0 } > 1) t += "episodes" to L.s("الحلقات", "Episodes")
+        if (!menuMode && filePath == null && title.audioCd) t += "tracks" to L.s("المقاطع", "Tracks")
+        if (filePath != null && playlist.size > 1) t += "files" to L.s("الملفات", "Files")
         return t
     }
 
@@ -709,27 +709,27 @@ class PlayerActivity : Activity() {
     private fun delayItems(key: String) {
         val cur = prefs.getLong(key, 0)
         for (ms in listOf(-500L, -250L, 0L, 250L, 500L)) {
-            val name = if (ms == 0L) "بدون تأخير" else "${if (ms > 0) "+" else ""}$ms ms"
+            val name = if (ms == 0L) L.s("بدون تأخير", "No delay") else "${if (ms > 0) "+" else ""}$ms ms"
             item(name, cur == ms) { prefs.edit().putLong(key, ms).apply(); applyLiveSettings() }
         }
     }
 
     private fun audioTab() {
-        section("لغة الصوت")
+        section(L.s("لغة الصوت", "Audio language"))
         val cur = player.audioTrack
         val choices = audioChoices()
-        if (choices.isEmpty()) panelBody.addView(Ui.text(this, "      لحظات… يتعرّف على المسارات", 16f, Ui.SUB))
-        choices.forEach { (id, name) -> item(name, id == cur) { player.setAudioTrack(id) } }
-        section("الوضع الليلي")
+        if (choices.isEmpty()) panelBody.addView(Ui.text(this, L.s("      لحظات… يتعرّف على المسارات", "      One moment… reading the tracks"), 16f, Ui.SUB))
+        choices.forEach { (id, name) -> item(L.lang(name), id == cur) { player.setAudioTrack(id) } }
+        section(L.s("الوضع الليلي", "Night mode"))
         val night = prefs.getBoolean("night", false)
-        item("إيقاف", !night) { if (night) { prefs.edit().putBoolean("night", false).apply(); relaunch() } }
-        item("تشغيل — يخفض الانفجارات ويوضّح الحوار", night) { if (!night) { prefs.edit().putBoolean("night", true).apply(); relaunch() } }
-        section("مستوى الصوت")
+        item(L.s("إيقاف", "Off"), !night) { if (night) { prefs.edit().putBoolean("night", false).apply(); relaunch() } }
+        item(L.s("تشغيل — يخفض الانفجارات ويوضّح الحوار", "On — softer explosions, clearer dialogue"), night) { if (!night) { prefs.edit().putBoolean("night", true).apply(); relaunch() } }
+        section(L.s("مستوى الصوت", "Volume"))
         val vol = prefs.getInt("volume", 100)
-        listOf(100 to "عادي", 150 to "تعزيز", 200 to "أقصى تعزيز").forEach { (v, n) ->
+        listOf(100 to L.s("عادي", "Normal"), 150 to L.s("تعزيز", "Boost"), 200 to L.s("أقصى تعزيز", "Max boost")).forEach { (v, n) ->
             item(n, vol == v) { prefs.edit().putInt("volume", v).apply(); applyLiveSettings() }
         }
-        section("مزامنة الصوت مع الصورة")
+        section(L.s("مزامنة الصوت مع الصورة", "Audio sync"))
         delayItems("adelay")
     }
 
@@ -750,43 +750,43 @@ class PlayerActivity : Activity() {
     }
 
     private fun subsTab() {
-        section("الترجمة")
+        section(L.s("الترجمة", "Subtitles"))
         val cur = player.spuTrack
-        subChoices().forEach { (id, name) -> item(name, id == cur) { player.setSpuTrack(id) } }
+        subChoices().forEach { (id, name) -> item(L.lang(name), id == cur) { player.setSpuTrack(id) } }
         if (!menuMode) {
-            section("من الإنترنت (OpenSubtitles)")
+            section(L.s("من الإنترنت (OpenSubtitles)", "Online (OpenSubtitles)"))
             val apply: (java.io.File) -> Unit = { f ->
                 externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
-                Toast.makeText(this, if (externalSubs) "تم تحميل الترجمة ✓" else "تعذّر تشغيل ملف الترجمة", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, if (externalSubs) L.s("تم تحميل الترجمة ✓", "Subtitles loaded ✓") else L.s("تعذّر تشغيل ملف الترجمة", "Couldn't load the subtitle file"), Toast.LENGTH_LONG).show()
                 if (panel.visibility == View.VISIBLE) renderPanel(false)
             }
-            item("⇩  تحميل ترجمة عربية", false) { OnlineSubs.pick(this, searchName(), "ar", title, apply) }
-            item("⇩  تحميل ترجمة إنجليزية", false) { OnlineSubs.pick(this, searchName(), "en", title, apply) }
-            if (OnlineSubs.saved(this, title) != null) item("✕  إزالة الترجمة المحمّلة (من المرة القادمة)", false) {
+            item(L.s("⇩  تحميل ترجمة عربية", "⇩  Download Arabic subtitles"), false) { OnlineSubs.pick(this, searchName(), "ar", title, apply) }
+            item(L.s("⇩  تحميل ترجمة إنجليزية", "⇩  Download English subtitles"), false) { OnlineSubs.pick(this, searchName(), "en", title, apply) }
+            if (OnlineSubs.saved(this, title) != null) item(L.s("✕  إزالة الترجمة المحمّلة (من المرة القادمة)", "✕  Remove downloaded subtitles (from next time)"), false) {
                 OnlineSubs.forget(this, title); player.setSpuTrack(-1)
             }
         }
-        section("مزامنة الترجمة")
+        section(L.s("مزامنة الترجمة", "Subtitle sync"))
         delayItems("sdelay")
-        section("حجم الترجمة")
-        note("للترجمات النصية المحمّلة. ترجمات DVD الأصلية صور ثابتة الحجم.")
+        section(L.s("حجم الترجمة", "Subtitle size"))
+        note(L.s("للترجمات النصية المحمّلة. ترجمات DVD الأصلية صور ثابتة الحجم.", "For downloaded text subtitles. Original DVD subtitles are fixed-size pictures."))
         val size = prefs.getInt("sub_size", 1)
-        listOf("صغير", "عادي", "كبير", "كبير جداً").forEachIndexed { i, n ->
+        listOf(L.s("صغير", "Small"), L.s("عادي", "Normal"), L.s("كبير", "Large"), L.s("كبير جداً", "Extra large")).forEachIndexed { i, n ->
             item(n, size == i) { if (size != i) { prefs.edit().putInt("sub_size", i).apply(); relaunch() } }
         }
-        section("لون الترجمة")
+        section(L.s("لون الترجمة", "Subtitle colour"))
         val color = prefs.getInt("sub_color", 0)
-        listOf("أبيض", "أصفر", "سماوي").forEachIndexed { i, n ->
+        listOf(L.s("أبيض", "White"), L.s("أصفر", "Yellow"), L.s("سماوي", "Cyan")).forEachIndexed { i, n ->
             item(n, color == i) { if (color != i) { prefs.edit().putInt("sub_color", i).apply(); relaunch() } }
         }
-        section("خلفية الترجمة")
+        section(L.s("خلفية الترجمة", "Subtitle background"))
         val bg = prefs.getBoolean("sub_bg", false)
-        item("حدود سوداء", !bg) { if (bg) { prefs.edit().putBoolean("sub_bg", false).apply(); relaunch() } }
-        item("شريط داكن خلف الكلام", bg) { if (!bg) { prefs.edit().putBoolean("sub_bg", true).apply(); relaunch() } }
-        section("سماكة الخط")
+        item(L.s("حدود سوداء", "Black outline"), !bg) { if (bg) { prefs.edit().putBoolean("sub_bg", false).apply(); relaunch() } }
+        item(L.s("شريط داكن خلف الكلام", "Dark box behind the text"), bg) { if (!bg) { prefs.edit().putBoolean("sub_bg", true).apply(); relaunch() } }
+        section(L.s("سماكة الخط", "Font weight"))
         val bold = prefs.getBoolean("sub_bold", true)
-        item("عريض", bold) { if (!bold) { prefs.edit().putBoolean("sub_bold", true).apply(); relaunch() } }
-        item("عادي", !bold) { if (bold) { prefs.edit().putBoolean("sub_bold", false).apply(); relaunch() } }
+        item(L.s("عريض", "Bold"), bold) { if (!bold) { prefs.edit().putBoolean("sub_bold", true).apply(); relaunch() } }
+        item(L.s("عادي", "Normal"), !bold) { if (bold) { prefs.edit().putBoolean("sub_bold", false).apply(); relaunch() } }
     }
 
     // ---------------------------------------------------------- chapters
@@ -799,7 +799,7 @@ class PlayerActivity : Activity() {
             val at = (player.position * title.sizeBytes).toLong()
             val cur = ifo.lastOrNull { it.byteOffset <= at + 2048 }
             return ifo.map { ch ->
-                ChapterItem("الفصل ${ch.number}   ·   ${Ui.formatTime(ch.timeMs).replace("--:--", "00:00")}", ch === cur) {
+                ChapterItem(L.s("الفصل", "Chapter") + " ${ch.number}   ·   ${Ui.formatTime(ch.timeMs).replace("--:--", "00:00")}", ch === cur) {
                     player.position = (ch.byteOffset.toFloat() / title.sizeBytes).coerceIn(0f, 0.999f)
                     learnIntroUntil = 0
                 }
@@ -808,17 +808,17 @@ class PlayerActivity : Activity() {
         val vlc = player.getChapters(-1) ?: return emptyList()
         val cur = player.chapter
         return vlc.mapIndexed { i, ch ->
-            val name = ch.name?.takeIf { it.isNotBlank() && !it.startsWith("Chapter", true) } ?: "الفصل ${i + 1}"
+            val name = ch.name?.takeIf { it.isNotBlank() && !it.startsWith("Chapter", true) } ?: (L.s("الفصل", "Chapter") + " ${i + 1}")
             ChapterItem("$name   ·   ${Ui.formatTime(ch.timeOffset).replace("--:--", "00:00")}", i == cur) { player.chapter = i }
         }
     }
 
     private fun chaptersTab() {
-        section("الفصول")
+        section(L.s("الفصول", "Chapters"))
         val list = chapterItems()
-        if (list.isEmpty()) panelBody.addView(Ui.text(this, "      ما فيه فصول في هذا العنوان", 16f, Ui.SUB))
+        if (list.isEmpty()) panelBody.addView(Ui.text(this, L.s("      ما فيه فصول في هذا العنوان", "      This title has no chapters"), 16f, Ui.SUB))
         list.forEach { item(it.label, it.current, it.go) }
-        note("زر القناة ▲▼ في الريموت ينقلك للفصل التالي أو السابق.")
+        note(L.s("زر القناة ▲▼ في الريموت ينقلك للفصل التالي أو السابق.", "The channel ▲▼ buttons on the remote jump to the next or previous chapter."))
     }
 
     private fun stepChapter(delta: Int) {
@@ -832,55 +832,55 @@ class PlayerActivity : Activity() {
     // --------------------------------------------------------- playback
 
     private fun playbackTab() {
-        section("سرعة التشغيل")
-        listOf(0.75f to "0.75×", 1f to "عادية 1×", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×").forEach { (v, n) ->
+        section(L.s("سرعة التشغيل", "Playback speed"))
+        listOf(0.75f to "0.75×", 1f to L.s("عادية 1×", "Normal 1×"), 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×").forEach { (v, n) ->
             item(n, rate == v) { rate = v; player.rate = v }
         }
-        section("مؤقت النوم")
+        section(L.s("مؤقت النوم", "Sleep timer"))
         val s = DiscSession.sleepAt
-        val left = if (s > 0) " (متبقي ${((s - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} د)" else ""
-        item("إيقاف", s == 0L) { DiscSession.sleepAt = 0 }
+        val left = if (s > 0) ((s - System.currentTimeMillis()) / 60_000).coerceAtLeast(0).plus(1).let { m -> L.s(" (متبقي $m د)", " ($m min left)") } else ""
+        item(L.s("إيقاف", "Off"), s == 0L) { DiscSession.sleepAt = 0 }
         listOf(15, 30, 45, 60, 90, 120).forEach { m ->
-            item("بعد $m دقيقة", false) {
+            item(L.s("بعد $m دقيقة", "In $m minutes"), false) {
                 DiscSession.sleepAt = System.currentTimeMillis() + m * 60_000L
-                Toast.makeText(this, "بيتوقف التشغيل بعد $m دقيقة", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, L.s("بيتوقف التشغيل بعد $m دقيقة", "Playback will stop in $m minutes"), Toast.LENGTH_SHORT).show()
             }
         }
-        item("نهاية هذا العنوان", s == -1L) { DiscSession.sleepAt = -1 }
-        if (left.isNotEmpty()) note("المؤقت شغّال$left")
+        item(L.s("نهاية هذا العنوان", "End of this title"), s == -1L) { DiscSession.sleepAt = -1 }
+        if (left.isNotEmpty()) note(L.s("المؤقت شغّال", "Timer running") + left)
         if (title.episode > 0) {
-            section("المقدمة")
+            section(L.s("المقدمة", "Intro"))
             val key = "intro_" + DiscSession.label
             val saved = prefs.getLong(key, 0)
-            item(if (saved > 0) "نهاية المقدمة عند ${Ui.formatTime(saved)}" else "تلقائي (من الفصول)", saved <= 0) {}
-            item("المقدمة تنتهي هنا (${Ui.formatTime(currentMs())})", false) {
+            item(if (saved > 0) L.s("نهاية المقدمة عند ${Ui.formatTime(saved)}", "Intro ends at ${Ui.formatTime(saved)}") else L.s("تلقائي (من الفصول)", "Automatic (from chapters)"), saved <= 0) {}
+            item(L.s("المقدمة تنتهي هنا", "The intro ends here") + " (${Ui.formatTime(currentMs())})", false) {
                 prefs.edit().putLong(key, currentMs()).apply()
-                Toast.makeText(this, "تم. زر «تخطي المقدمة» بيقفز لهنا في كل الحلقات", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, L.s("تم. زر «تخطي المقدمة» بيقفز لهنا في كل الحلقات", "Done. “Skip intro” will jump here in every episode"), Toast.LENGTH_LONG).show()
             }
-            if (saved > 0) item("مسح الوقت المحفوظ", false) { prefs.edit().remove(key).apply() }
+            if (saved > 0) item(L.s("مسح الوقت المحفوظ", "Clear the saved time"), false) { prefs.edit().remove(key).apply() }
         }
     }
 
     private fun pictureTab() {
-        section("أبعاد الصورة")
+        section(L.s("أبعاد الصورة", "Aspect ratio"))
         val asp = prefs.getInt("aspect", 0)
-        listOf("تلقائي", "ملء الشاشة", "16:9", "4:3").forEachIndexed { i, n ->
+        listOf(L.s("تلقائي", "Automatic"), L.s("ملء الشاشة", "Fill screen"), "16:9", "4:3").forEachIndexed { i, n ->
             item(n, asp == i) { prefs.edit().putInt("aspect", i).apply(); applyLiveSettings() }
         }
-        section("إزالة الخطوط المتعرجة (Deinterlace)")
+        section(L.s("إزالة الخطوط المتعرجة (Deinterlace)", "Deinterlace"))
         val de = prefs.getInt("deint", 0)
-        listOf("تلقائي", "إيقاف", "جودة عالية (أنعم حركة)").forEachIndexed { i, n ->
+        listOf(L.s("تلقائي", "Automatic"), L.s("إيقاف", "Off"), L.s("جودة عالية (أنعم حركة)", "High quality (smoother motion)")).forEachIndexed { i, n ->
             item(n, de == i) { if (de != i) { prefs.edit().putInt("deint", i).apply(); restartMedia() } }
         }
-        section("حدة الصورة")
+        section(L.s("حدة الصورة", "Sharpness"))
         val sh = prefs.getInt("sharp", 0)
-        listOf("إيقاف", "خفيفة", "قوية").forEachIndexed { i, n ->
+        listOf(L.s("إيقاف", "Off"), L.s("خفيفة", "Light"), L.s("قوية", "Strong")).forEachIndexed { i, n ->
             item(n, sh == i) { if (sh != i) { prefs.edit().putInt("sharp", i).apply(); restartMedia() } }
         }
-        section("تحسين الألوان")
+        section(L.s("تحسين الألوان", "Colour enhancement"))
         val col = prefs.getBoolean("color", false)
-        item("إيقاف", !col) { if (col) { prefs.edit().putBoolean("color", false).apply(); restartMedia() } }
-        item("ألوان أقوى", col) { if (!col) { prefs.edit().putBoolean("color", true).apply(); restartMedia() } }
+        item(L.s("إيقاف", "Off"), !col) { if (col) { prefs.edit().putBoolean("color", false).apply(); restartMedia() } }
+        item(L.s("ألوان أقوى", "Richer colours"), col) { if (!col) { prefs.edit().putBoolean("color", true).apply(); restartMedia() } }
     }
 
     private fun episodesTab() {
@@ -979,7 +979,7 @@ class PlayerActivity : Activity() {
         ended = true
         if (::player.isInitialized) player.pause()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        Toast.makeText(this, "مؤقت النوم: تم إيقاف التشغيل 🌙", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, L.s("مؤقت النوم: تم إيقاف التشغيل 🌙", "Sleep timer: playback stopped 🌙"), Toast.LENGTH_LONG).show()
         handler.postDelayed({ finish() }, 1500)
     }
 
@@ -992,7 +992,7 @@ class PlayerActivity : Activity() {
         val ts = runCatching { player.titles }.getOrNull() ?: return
         val i = ts.indexOfFirst { it.isMenu }
         if (i >= 0) { player.title = i; overlay.visibility = View.GONE }
-        else Toast.makeText(this, "القرص ما فيه قائمة", Toast.LENGTH_SHORT).show()
+        else Toast.makeText(this, L.s("القرص ما فيه قائمة", "This disc has no menu"), Toast.LENGTH_SHORT).show()
     }
 
     // ---------------------------------------------------------- overlay
@@ -1017,7 +1017,7 @@ class PlayerActivity : Activity() {
         if (::centreRow.isInitialized) centreRow.visibility = if (loading.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
         if (loading.visibility != View.VISIBLE) return
         val secs = (System.currentTimeMillis() - startedAt) / 1000
-        loadingStats.text = "مقروء: %.1f MB  ·  أخطاء قراءة: %d  ·  آخر قراءة: %d ms  ·  %d ث".f(
+        loadingStats.text = L.s("مقروء: %.1f MB  ·  أخطاء قراءة: %d  ·  آخر قراءة: %d ms  ·  %d ث", "Read: %.1f MB  ·  Read errors: %d  ·  Last read: %d ms  ·  %d s").f(
             DLog.bytesServed / 1048576.0, DLog.readErrors, DLog.lastReadMs, secs)
         loadingLog.text = DLog.tail(8).joinToString("\n")
     }
@@ -1162,7 +1162,7 @@ class PlayerActivity : Activity() {
     private fun subChoices(): List<Pair<Int, String>> {
         val tracks = player.spuTracks?.filter { it.id >= 0 } ?: emptyList()
         val names = if (!menuMode && title.subs.size == tracks.size) title.subs else tracks.map { it.name }
-        return listOf(-1 to "بدون ترجمة") + tracks.mapIndexed { i, tr -> tr.id to names[i] }
+        return listOf(-1 to L.s("بدون ترجمة", "No subtitles")) + tracks.mapIndexed { i, tr -> tr.id to names[i] }
     }
 
     private fun autoSelectArabic() {

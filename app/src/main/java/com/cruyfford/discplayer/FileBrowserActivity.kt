@@ -61,13 +61,14 @@ class FileBrowserActivity : Activity() {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.packageName}")),
             )
             for (i in tries) if (runCatching { a.startActivity(i) }.isSuccess) {
-                Toast.makeText(a, "فعّل «السماح بالوصول لإدارة كل الملفات» ثم ارجع", Toast.LENGTH_LONG).show(); return
+                Toast.makeText(a, L.s("فعّل «السماح بالوصول لإدارة كل الملفات» ثم ارجع", "Turn on “Allow access to manage all files”, then come back"), Toast.LENGTH_LONG).show(); return
             }
             AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("التلفزيون ما فيه شاشة هذي الصلاحية")
-                .setMessage("الأفلام والأغاني تشتغل بدونها. لملفات ISO والترجمات فعّلها مرة وحدة من الكمبيوتر:\n\n" +
+                .setTitle(L.s("التلفزيون ما فيه شاشة هذي الصلاحية", "This TV has no screen for this permission"))
+                .setMessage(L.s("الأفلام والأغاني تشتغل بدونها. لملفات ISO والترجمات فعّلها مرة وحدة من الكمبيوتر:\n\n",
+                    "Movies and music play without it. For ISO files and subtitles, turn it on once from a computer:\n\n") +
                     "adb shell appops set ${a.packageName} MANAGE_EXTERNAL_STORAGE allow")
-                .setPositiveButton("حسناً", null).show()
+                .setPositiveButton(L.s("حسناً", "OK"), null).show()
         }
     }
 
@@ -92,12 +93,12 @@ class FileBrowserActivity : Activity() {
         val c = this
         val root = FrameLayout(c).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.BG_TOP, Ui.BG_BOTTOM))
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            layoutDirection = L.dir
         }
         val column = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(Ui.text(c, "📁", 34f))
-        title = Ui.text(c, "الفلاشة والملفات", 30f, bold = true).apply { setPaddingRelative(dp(16), 0, 0, 0) }
+        title = Ui.text(c, L.s("الفلاشة والملفات", "USB & Files"), 30f, bold = true).apply { setPaddingRelative(dp(16), 0, 0, 0) }
         head.addView(title)
         column.addView(head)
         pathText = Ui.text(c, "", 15f, Ui.SUB).apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_END; maxLines = 1 }
@@ -171,25 +172,25 @@ class FileBrowserActivity : Activity() {
         File("/storage").listFiles()?.filter { it.isDirectory && it.name != "self" && it.name != "emulated" && it.canRead() }?.forEach { d ->
             if (out.none { it.dir.absolutePath == d.absolutePath }) out += Volume(d.name, d, true)
         }
-        if (out.none { !it.removable }) out += Volume("ذاكرة الجهاز", Environment.getExternalStorageDirectory(), false)
+        if (out.none { !it.removable }) out += Volume(L.s("ذاكرة الجهاز", "TV storage"), Environment.getExternalStorageDirectory(), false)
         return out.sortedByDescending { it.removable }
     }
 
     private fun showVolumes() {
         current = null
         volumes = findVolumes()
-        title.text = "الفلاشة والملفات"
+        title.text = L.s("الفلاشة والملفات", "USB & Files")
         pathText.text = ""
         list.removeAllViews()
-        if (!hasAllFiles()) row("🔓", "اسمح بالوصول لكل الملفات", "عشان تظهر ملفات ISO والترجمات وكل الصيغ", "") { askAllFiles(this) }
+        if (!hasAllFiles()) row("🔓", L.s("اسمح بالوصول لكل الملفات", "Allow access to all files"), L.s("عشان تظهر ملفات ISO والترجمات وكل الصيغ", "So ISO files, subtitles and every format show up"), "") { askAllFiles(this) }
         val usb = volumes.filter { it.removable }
         if (usb.isEmpty()) {
-            list.addView(Ui.text(this, "ما فيه فلاشة موصّلة. وصّل الفلاشة أو الهارديسك في التلفزيون، وبتظهر هنا تلقائياً.", 18f, Ui.SUB).apply {
+            list.addView(Ui.text(this, L.s("ما فيه فلاشة موصّلة. وصّل الفلاشة أو الهارديسك في التلفزيون، وبتظهر هنا تلقائياً.", "No USB stick connected. Plug a USB stick or hard disk into the TV and it will show up here."), 18f, Ui.SUB).apply {
                 setPadding(dp(14), dp(10), dp(14), dp(18))
             })
         }
         volumes.forEach { v ->
-            val free = runCatching { android.os.StatFs(v.dir.path).let { "متاح %.1f من %.1f GB".f(it.availableBytes / 1e9, it.totalBytes / 1e9) } }.getOrDefault("")
+            val free = runCatching { android.os.StatFs(v.dir.path).let { L.s("متاح %.1f من %.1f GB", "%.1f of %.1f GB free").f(it.availableBytes / 1e9, it.totalBytes / 1e9) } }.getOrDefault("")
             row(if (v.removable) "💾" else "📺", v.name, free, "") { open(v.dir) }
         }
         list.post { firstRow()?.requestFocus() }
@@ -215,34 +216,34 @@ class FileBrowserActivity : Activity() {
         pathText.text = volume?.let { dir.absolutePath.replaceFirst(it.dir.absolutePath, it.name) } ?: dir.absolutePath
         val focusIndex = if (keepFocus) list.findFocus()?.let { f -> (0 until list.childCount).firstOrNull { list.getChildAt(it) === f } } else null
         list.removeAllViews()
-        row("⬆", "رجوع", "", "") { goUp() }
+        row("⬆", L.s("رجوع", "Back"), "", "") { goUp() }
         val entries = dir.listFiles()
         if (entries == null) {
-            list.addView(Ui.text(this, "ما قدرت أقرأ هذا المجلد. اسمح للبرنامج بالوصول للملفات.", 18f, Ui.SUB).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) })
-            row("🔓", "طلب الصلاحية", "", "") { askPermissions(); askAllFiles(this) }
+            list.addView(Ui.text(this, L.s("ما قدرت أقرأ هذا المجلد. اسمح للبرنامج بالوصول للملفات.", "Couldn't read this folder. Allow the app to access files."), 18f, Ui.SUB).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) })
+            row("🔓", L.s("طلب الصلاحية", "Ask for permission"), "", "") { askPermissions(); askAllFiles(this) }
             list.post { firstRow()?.requestFocus() }
             return
         }
-        if (isDvdFolder(dir)) row("📀", "تشغيل كقرص DVD (مع القوائم)", dir.name, "") { play(dir, emptyList()) }
+        if (isDvdFolder(dir)) row("📀", L.s("تشغيل كقرص DVD (مع القوائم)", "Play as a DVD (with menus)"), dir.name, "") { play(dir, emptyList()) }
         val folders = entries.filter { it.isDirectory && !it.isHidden && !it.name.equals("VIDEO_TS", true) }.sortedBy { naturalKey(it.name) }
         val media = mediaIn(dir)
         folders.take(500).forEach { f ->
             val dvd = isDvdFolder(f)
-            row(if (dvd) "📀" else "📁", f.name, if (dvd) "قرص DVD" else "", "") { if (dvd) play(f, emptyList()) else open(f) }
+            row(if (dvd) "📀" else "📁", f.name, if (dvd) L.s("قرص DVD", "DVD") else "", "") { if (dvd) play(f, emptyList()) else open(f) }
         }
         val playlist = media.filter { kind(it) == "video" || kind(it) == "audio" }
         media.take(2000).forEach { f ->
             val k = kind(f)
             val icon = when (k) { "audio" -> "🎵"; "disc" -> "💿"; else -> "🎬" }
             val pos = Resume.getFile(this, f)
-            val extra = if (pos > 0) "⏵ متابعة من ${Ui.formatTime(pos)}" else ""
+            val extra = if (pos > 0) L.s("⏵ متابعة من ${Ui.formatTime(pos)}", "⏵ Resume from ${Ui.formatTime(pos)}") else ""
             row(icon, f.name, "${f.extension.uppercase()}  ·  ${size(f.length())}", extra) {
                 play(f, if (k == "video" || k == "audio") playlist.filter { kind(it) == k } else emptyList())
             }
         }
         if (folders.isEmpty() && media.isEmpty()) {
-            list.addView(Ui.text(this, if (hasAllFiles()) "المجلد فاضي، أو ما فيه أفلام أو أغاني." else
-                "ما فيه أفلام ظاهرة هنا. إذا عندك ملفات ISO أو ترجمات، اسمح بالوصول لكل الملفات من الإعدادات.", 18f, Ui.SUB).apply {
+            list.addView(Ui.text(this, if (hasAllFiles()) L.s("المجلد فاضي، أو ما فيه أفلام أو أغاني.", "This folder is empty, or has no movies or music.") else
+                L.s("ما فيه أفلام ظاهرة هنا. إذا عندك ملفات ISO أو ترجمات، اسمح بالوصول لكل الملفات من الإعدادات.", "No movies visible here. For ISO files or subtitles, allow access to all files in Settings."), 18f, Ui.SUB).apply {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             })
         }
