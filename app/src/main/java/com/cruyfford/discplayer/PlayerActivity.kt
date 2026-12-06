@@ -636,10 +636,10 @@ class PlayerActivity : Activity() {
         tabs().forEachIndexed { i, (id, name) ->
             panelTabs.addView(TextView(this).apply {
                 text = name
-                textSize = 18f
+                textSize = 17f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(if (id == panelTab) Ui.TEXT else Ui.SUB)
-                setPadding(dp(14), dp(8), dp(14), dp(10))
+                setPadding(dp(10), dp(8), dp(10), dp(10))
                 isFocusable = true
                 background = android.graphics.drawable.StateListDrawable().apply {
                     addState(intArrayOf(android.R.attr.state_focused), Ui.rounded(context, 0x33FFFFFF, 10))

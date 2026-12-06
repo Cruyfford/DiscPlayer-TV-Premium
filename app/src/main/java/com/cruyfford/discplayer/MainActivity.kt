@@ -281,9 +281,14 @@ class MainActivity : Activity() {
      * Places [v] on the 1536x864 design canvas. Containers whose tag holds their design width are
      * mirrored in English, so the Arabic right-to-left composition becomes left-to-right.
      */
-    private fun put(parent: FrameLayout, v: View, x: Int, y: Int, w: Int, h: Int, mirror: Boolean = true) {
+    private fun put(parent: FrameLayout, v: View, x: Int, y: Int, w: Int, h: Int, mirror: Boolean = true, shift: Boolean = false) {
         val pw = parent.tag as? Int
-        val mx = if (L.en && mirror && pw != null) pw - x - w else x
+        val mx = when {
+            !L.en || !mirror || pw == null -> x
+            // Left-aligned text of the details column: keep it left-aligned, just move the column.
+            shift -> x - 368
+            else -> pw - x - w
+        }
         parent.addView(v, FrameLayout.LayoutParams(px(w), px(h), Gravity.TOP or Gravity.LEFT).apply {
             leftMargin = px(mx); topMargin = px(y)
         })
@@ -373,21 +378,21 @@ class MainActivity : Activity() {
         movieTitle = sized(Ui.text(c, "", 25f, 0xFFB4BDC9.toInt(), true), 35).apply {
             gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL; textDirection = View.TEXT_DIRECTION_FIRST_STRONG; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        put(hero, arTitle, 446, 92, 1000, 78)
-        put(hero, movieTitle, 446, 170, 1000, 45)
+        put(hero, arTitle, 446, 92, 1000, 78, shift = true)
+        put(hero, movieTitle, 446, 170, 1000, 45, shift = true)
         metaRow = Ui.row(c).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        put(hero, metaRow, 448, 225, 990, 42)
+        put(hero, metaRow, 448, 225, 990, 42, shift = true)
         discBadge = sized(Ui.text(c, "", 16f, Ui.GOLD, true), 22).apply {
             gravity = Gravity.CENTER; maxLines = 1
             background = GradientDrawable().apply { setColor(0x8847310F.toInt()); cornerRadius = px(25).toFloat(); setStroke(px(2), Ui.GOLD) }
         }
-        put(hero, discBadge, 448, 285, 420, 41)
+        put(hero, discBadge, 448, 285, 420, 41, shift = true)
         plot = sized(Ui.text(c, "", 16f, 0xFFE5EBF1.toInt()), 23).apply {
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = L.startG or Gravity.CENTER_VERTICAL
         }
-        put(hero, plot, 448, 339, 900, 66)
+        put(hero, plot, 448, 339, if (L.en) 1000 else 900, 66, shift = true)
         warning = sized(Ui.text(c, "", 16f, Ui.GOLD, true), 17).apply { maxLines = 1; visibility = View.GONE; gravity = L.startG }
-        put(hero, warning, 448, 409, 1019, 24)
+        put(hero, warning, 448, 409, 1019, 24, shift = true)
 
         val settings = action(L.s("الإعدادات  ⚙", "⚙  Settings")) { showPremiumSettings() }
         val online = action(L.s("الترجمة من الإنترنت  ⇩", "⇩  Online subtitles")) { searchOnlineSubtitles() }
@@ -398,9 +403,9 @@ class MainActivity : Activity() {
         put(hero, online, 674, 435, 312, 62)
         put(hero, continueButton, 1001, 435, 213, 62)
         put(hero, playButton, 1229, 435, 239, 62)
-        put(hero, regionButton, 1115, 283, 353, 43)
+        put(hero, regionButton, 1115, 283, 353, 43, shift = true)
         menuButton = action(L.s("قائمة القرص  ☰", "☰  Disc menu"), 20) { playDiscMenu() }.apply { visibility = View.GONE }
-        put(hero, menuButton, 884, 283, 216, 43)
+        put(hero, menuButton, 884, 283, 216, 43, shift = true)
 
         val subtitleBar = FrameLayout(c).apply {
             background = GradientDrawable().apply { setColor(0xB51B2834.toInt()); cornerRadius = px(12).toFloat(); setStroke(px(1), 0xFF64717E.toInt()) }
@@ -774,6 +779,12 @@ class MainActivity : Activity() {
                     arTitle.text = m.arabicTitle.ifBlank { m.title }
                     arTitle.visibility = View.VISIBLE
                     plot.text = m.plot
+                    if (L.en) {
+                        // English interface: English name big, Arabic name under it, English summary.
+                        arTitle.text = m.title
+                        movieTitle.text = m.arabicTitle.ifBlank { "" }
+                        plot.text = m.englishPlot.ifBlank { m.plot }
+                    }
                     fillMeta(main, m)
                 }
                 if (bmp != null) {

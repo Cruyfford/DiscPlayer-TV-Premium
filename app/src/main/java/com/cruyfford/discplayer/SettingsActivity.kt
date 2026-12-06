@@ -103,7 +103,7 @@ class SettingsActivity : Activity() {
         if (hint != null) texts.addView(Ui.text(c, hint, 14f, Ui.SUB))
         r.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         r.addView(Ui.text(c, value, 18f, 0xFFBFD4F2.toInt(), true).apply { setPadding(dp(16), 0, dp(10), 0) })
-        r.addView(Ui.text(c, "‹", 24f, Ui.SUB))
+        r.addView(Ui.text(c, L.s("‹", "›"), 24f, Ui.SUB))
         list.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
 

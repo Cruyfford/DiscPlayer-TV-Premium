@@ -17,6 +17,8 @@ data class MovieInfo(
     val plot: String,
     val posterUrl: String,
     val backdropUrl: String = "",
+    /** English summary, for the English interface. */
+    val englishPlot: String = "",
 )
 
 /** Finds the film's poster and details online from the disc name (iTunes Search API, no key needed). */
@@ -52,6 +54,7 @@ object MovieLookup {
         if (wiki == null) return ti
         return ti.copy(
             arabicTitle = wiki.arabicTitle,
+            englishPlot = ti.englishPlot.ifBlank { wiki.englishPlot },
             plot = if (wiki.plot.any { c -> c in '\u0600'..'\u06FF' } || ti.plot.isBlank()) wiki.plot else ti.plot,
         )
     }
@@ -67,6 +70,7 @@ object MovieLookup {
         return MovieInfo(title = r.optString("title", query), arabicTitle = ar?.optString("title") ?: "",
             year = r.optString("release_date").take(4), genre = ar?.optJSONArray("genres")?.optJSONObject(0)?.optString("name") ?: "",
             plot = ar?.optString("overview")?.takeIf { it.isNotBlank() } ?: r.optString("overview"),
+            englishPlot = r.optString("overview"),
             posterUrl = image(r.optString("poster_path"), "w780"), backdropUrl = image(r.optString("backdrop_path"), "w1280"))
     }
 
@@ -81,6 +85,7 @@ object MovieLookup {
         val desc = page.optString("description")
         val year = Regex("(19|20)\\d\\d").find(desc)?.value ?: ""
         var plot = page.optString("extract")
+        val englishPlot = plot
         var arTitle = ""
         page.optJSONArray("langlinks")?.optJSONObject(0)?.optString("title")?.takeIf { it.isNotBlank() }?.let { ar ->
             arTitle = ar.replace(Regex(" \\(.*\\)$"), "")
@@ -96,6 +101,7 @@ object MovieLookup {
             year = year,
             genre = "",
             plot = plot,
+            englishPlot = englishPlot,
             posterUrl = page.optJSONObject("thumbnail")?.optString("source") ?: "",
         )
     }
@@ -106,6 +112,7 @@ object MovieLookup {
         val r = js.optJSONArray("results")?.optJSONObject(0)
         if (r == null) { DLog.add("itunes: no match for '$query'"); return null }
         var plot = r.optString("longDescription", r.optString("shortDescription", ""))
+        val englishPlot = plot
         // Prefer an Arabic description when the Saudi store has one.
         val id = r.optLong("trackId", 0)
         if (id != 0L) {
@@ -121,6 +128,7 @@ object MovieLookup {
             year = r.optString("releaseDate", "").take(4),
             genre = r.optString("primaryGenreName", ""),
             plot = plot,
+            englishPlot = englishPlot,
             posterUrl = art.replace(Regex("/\\d+x\\d+bb\\."), "/600x900bb."),
         )
     }
