@@ -760,8 +760,8 @@ class PlayerActivity : Activity() {
                 Toast.makeText(this, if (externalSubs) L.s("تم تحميل الترجمة ✓", "Subtitles loaded ✓") else L.s("تعذّر تشغيل ملف الترجمة", "Couldn't load the subtitle file"), Toast.LENGTH_LONG).show()
                 if (panel.visibility == View.VISIBLE) renderPanel(false)
             }
-            item(L.s("⇩  تحميل ترجمة عربية", "⇩  Download Arabic subtitles"), false) { OnlineSubs.pick(this, searchName(), "ar", title, apply) }
-            item(L.s("⇩  تحميل ترجمة إنجليزية", "⇩  Download English subtitles"), false) { OnlineSubs.pick(this, searchName(), "en", title, apply) }
+            item(L.s("⇩  تحميل ترجمة عربية", "⇩  Download Arabic subtitles"), false) { OnlineSubs.pick(this, searchName(), "ar", title, done = apply) }
+            item(L.s("⇩  تحميل ترجمة إنجليزية", "⇩  Download English subtitles"), false) { OnlineSubs.pick(this, searchName(), "en", title, done = apply) }
             if (OnlineSubs.saved(this, title) != null) item(L.s("✕  إزالة الترجمة المحمّلة (من المرة القادمة)", "✕  Remove downloaded subtitles (from next time)"), false) {
                 OnlineSubs.forget(this, title); player.setSpuTrack(-1)
             }
