@@ -23,7 +23,9 @@ object OnlineSubs {
 
     private const val LEGACY_UA = "VLSub 0.10.2"
 
-    fun apiKey(c: Context) = c.getSharedPreferences("artwork", 0).getString("opensubtitles", "") ?: ""
+    /** The key typed in Settings wins; otherwise the one built into the app. */
+    fun apiKey(c: Context): String =
+        c.getSharedPreferences("artwork", 0).getString("opensubtitles", "")?.takeIf { it.isNotBlank() } ?: BuildConfig.OPENSUBTITLES_KEY
 
     /** lang: "ar" or "en". */
     fun search(c: Context, query: String, lang: String): List<Result> {

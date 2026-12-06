@@ -34,8 +34,17 @@ jobs:
 
       - name: Build
         env:
+          OPENSUBTITLES_KEY: ${{ secrets.OPENSUBTITLES_KEY }}
           VERSION_CODE: ${{ github.run_number }}
         run: gradle --no-daemon assembleRelease
+
+      - name: Check OpenSubtitles key
+        env:
+          OPENSUBTITLES_KEY: ${{ secrets.OPENSUBTITLES_KEY }}
+        run: |
+          if [ -z "$OPENSUBTITLES_KEY" ]; then echo "OPENSUBTITLES_KEY secret not set: app built without a key"; exit 0; fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" -H "Api-Key: $OPENSUBTITLES_KEY" -H "User-Agent: DiscPlayerTV v1.1" "https://api.opensubtitles.com/api/v1/subtitles?query=gladiator&languages=ar")
+          echo "OpenSubtitles key check: HTTP $code (200 = key works)"
 
       - name: Collect APK
         run: |
