@@ -39,7 +39,7 @@ object OnlineSubs {
     private fun searchCom(query: String, lang: String, key: String): List<Result> {
         val h = mapOf("Api-Key" to key, "User-Agent" to "DiscPlayerTV v1.1", "Accept" to "application/json")
         val q = URLEncoder.encode(query, "UTF-8")
-        val js = Net.json("https://api.opensubtitles.com/api/v1/subtitles?query=$q&languages=$lang&order_by=download_count", h) ?: return emptyList()
+        val js = Net.json("https://api.opensubtitles.com/api/v1/subtitles?languages=$lang&order_by=download_count&query=${q.lowercase()}", h) ?: return emptyList()
         val data = js.optJSONArray("data") ?: return emptyList()
         val out = ArrayList<Result>()
         for (i in 0 until data.length()) {
