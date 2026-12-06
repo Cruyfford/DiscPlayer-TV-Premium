@@ -140,13 +140,13 @@ object OnlineSubs {
                 val nq = input.text.toString().trim()
                 if (nq.isNotEmpty()) {
                     a.getSharedPreferences("subs", 0).edit().putString("q#" + prefKey(t), nq).apply()
-                    pick(a, nq, lang, t, done, fromEdit = true)
+                    pick(a, nq, lang, t, true, done)
                 }
             }
             .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
     }
 
-    fun pick(a: Activity, query: String, lang: String, t: DiscTitle, done: (File) -> Unit, fromEdit: Boolean = false) {
+    fun pick(a: Activity, query: String, lang: String, t: DiscTitle, fromEdit: Boolean = false, done: (File) -> Unit) {
         val q = (if (fromEdit) query else savedQuery(a, t) ?: query).trim()
         if (q.isEmpty()) { Toast.makeText(a, L.s("اكتب اسم الفيلم أولاً من الإعدادات", "Type the movie name in Settings first"), Toast.LENGTH_LONG).show(); return }
         val waiting = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
