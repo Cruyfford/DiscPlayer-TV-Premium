@@ -182,6 +182,13 @@ class SettingsActivity : Activity() {
         toggle(L.s("خط عريض", "Bold text"), player.getBoolean("sub_bold", true)) { player.edit().putBoolean("sub_bold", it).apply() }
 
         section(L.s("الفلاشة وملفات الجهاز", "USB & TV files"))
+        toggle(L.s("تشغيل قائمة DVD تلقائياً عند توصيل الفلاشة", "Play the DVD menu when a USB stick is plugged in"), UsbAutoPlay.enabled(this),
+            L.s("مثل إدخال قرص: مجلد VIDEO_TS (مثلاً من USB Menu Studio) أو ملف ISO واحد", "Like inserting a disc: a VIDEO_TS folder (e.g. from USB Menu Studio) or a single ISO file")) { UsbAutoPlay.setEnabled(this, it) }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val ok = UsbAutoPlay.canStartFromBackground(this)
+            row(L.s("التشغيل التلقائي والبرنامج مقفول", "Auto-play while the app is closed"), if (ok) L.s("مسموح ✓", "Allowed ✓") else L.s("غير مسموح", "Not allowed"),
+                L.s("يحتاج صلاحية «العرض فوق التطبيقات الأخرى»", "Needs the “Display over other apps” permission")) { askOverlay() }
+        }
         row(L.s("تصفّح الفلاشة وشغّل الأفلام", "Browse USB and play movies"), "📁", L.s("كل الصيغ: MKV، MP4، AVI، ISO، VIDEO_TS، MP3، FLAC…", "All formats: MKV, MP4, AVI, ISO, VIDEO_TS, MP3, FLAC…")) {
             startActivity(Intent(this, FileBrowserActivity::class.java))
         }
@@ -237,4 +244,15 @@ class SettingsActivity : Activity() {
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    /** Opens the "display over other apps" screen; many TVs hide it, so explain the adb fallback. */
+    private fun askOverlay() {
+        val i = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
+        if (runCatching { startActivity(i) }.isSuccess) return
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(L.s("الصلاحية غير موجودة في هذا الجهاز", "This TV hides that permission"))
+            .setMessage(L.s("التشغيل التلقائي يشتغل الحين إذا البرنامج مفتوح، أو إذا اخترت DiscPlayer عند توصيل الفلاشة وفعّلت «دائماً».\n\nللتشغيل والبرنامج مقفول، فعّلها من الكمبيوتر بأمر adb:\nadb shell appops set $packageName SYSTEM_ALERT_WINDOW allow",
+                "Auto-play already works while the app is open, or when you pick DiscPlayer (\"Always\") when the stick is plugged in.\n\nFor auto-play while the app is closed, allow it from a computer with adb:\nadb shell appops set $packageName SYSTEM_ALERT_WINDOW allow"))
+            .setPositiveButton("OK", null).show()
+    }
 }

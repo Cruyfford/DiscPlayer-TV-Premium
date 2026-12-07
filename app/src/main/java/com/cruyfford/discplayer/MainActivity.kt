@@ -110,7 +110,10 @@ class MainActivity : Activity() {
                     else nextDevice()
                 }
                 // Give Android a moment to mount a USB stick first, so it is never mistaken for a drive.
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> if (DiscSession.scsi == null) handler.postDelayed({ if (DiscSession.scsi == null && !destroyed) connect() }, 3000)
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    UsbAutoPlay.check(this@MainActivity)
+                    if (DiscSession.scsi == null) handler.postDelayed({ if (DiscSession.scsi == null && !destroyed) connect() }, 3000)
+                }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (DiscSession.scsi != null && device != null) {
                     if (usb.deviceList.values.none { UsbScsi.hasMassStorage(it) }) {
                         generation++
@@ -135,6 +138,8 @@ class MainActivity : Activity() {
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         if (intent.getStringExtra("play_url") == null) Snap.schedule(this)
         if (intent.getBooleanExtra("demo", false)) { loadDemo(); return }
+        // Opened by Android because a USB device was plugged in: a stick with a DVD menu plays right away.
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) UsbAutoPlay.check(this)
         if (DiscSession.ready) showTitles() else connect()
     }
 
@@ -233,6 +238,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) UsbAutoPlay.check(this)
         if (DiscSession.scsi == null) connect()
     }
 
