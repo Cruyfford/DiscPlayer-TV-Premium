@@ -39,6 +39,9 @@ object MovieLookup {
         return s.lowercase()
     }
 
+    fun apiKey(c: Context): String =
+        c.getSharedPreferences("artwork", 0).getString("tmdb", "")?.trim()?.takeIf { it.isNotBlank() } ?: BuildConfig.TMDB_API_TOKEN
+
     fun savedName(c: Context, label: String): String? =
         c.getSharedPreferences("names", 0).getString(label, null)
 
@@ -61,11 +64,15 @@ object MovieLookup {
 
     private fun tmdb(query: String, key: String): MovieInfo? {
         val q = URLEncoder.encode(query, "UTF-8")
-        val k = URLEncoder.encode(key, "UTF-8")
-        val url = "https://api.themoviedb.org/3/search/movie?api_key=$k&query=$q"
-        val r = getJson(url)?.optJSONArray("results")?.optJSONObject(0) ?: return null
+        val shortKey = Regex("[a-fA-F0-9]{32}").matches(key)
+        fun tmdbJson(path: String): JSONObject? {
+            val url = "https://api.themoviedb.org/3/" + path
+            val auth = if (shortKey) emptyMap() else mapOf("Authorization" to "Bearer " + key)
+            return getJson(if (shortKey) url + "&api_key=" + URLEncoder.encode(key, "UTF-8") else url, auth)
+        }
+        val r = tmdbJson("search/movie?query=$q")?.optJSONArray("results")?.optJSONObject(0) ?: return null
         val id = r.optLong("id")
-        val ar = if (id > 0) getJson("https://api.themoviedb.org/3/movie/$id?api_key=$k&language=ar") else null
+        val ar = if (id > 0) tmdbJson("movie/$id?language=ar") else null
         fun image(path: String, size: String) = if (path.startsWith("/")) "https://image.tmdb.org/t/p/$size$path" else ""
         return MovieInfo(title = r.optString("title", query), arabicTitle = ar?.optString("title") ?: "",
             year = r.optString("release_date").take(4), genre = ar?.optJSONArray("genres")?.optJSONObject(0)?.optString("name") ?: "",
@@ -151,14 +158,16 @@ object MovieLookup {
         return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
     }
 
-    private fun getJson(url: String): JSONObject? =
-        getBytes(url)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() }
+    private fun getJson(url: String, headers: Map<String, String> = emptyMap()): JSONObject? =
+        getBytes(url, headers)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() }
 
-    private fun getBytes(url: String): ByteArray? = try {
+    private fun getBytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray? = try {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 8000
         conn.readTimeout = 10000
         conn.setRequestProperty("User-Agent", "DiscPlayer-TV")
+        if (URL(url).host == "api.themoviedb.org") conn.instanceFollowRedirects = false
+        headers.forEach { (k,v) -> conn.setRequestProperty(k,v) }
         try {
             val code = conn.responseCode
             if (code != 200) { DLog.add("net $code: ${URL(url).host}"); null } else conn.inputStream.use { it.readBytes() }
@@ -166,7 +175,7 @@ object MovieLookup {
             conn.disconnect()
         }
     } catch (e: Exception) {
-        DLog.add("net error: $e")
+        DLog.add("net error: " + e.javaClass.simpleName)
         null
     }
 }

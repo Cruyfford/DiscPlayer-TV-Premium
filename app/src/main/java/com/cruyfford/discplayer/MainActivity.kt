@@ -762,7 +762,7 @@ class MainActivity : Activity() {
     private fun lookup(name: String) {
         val gen = ++lookupGen
         net.execute {
-            val key = getSharedPreferences("artwork", 0).getString("tmdb", "") ?: ""
+            val key = MovieLookup.apiKey(this)
             val m = runCatching { MovieLookup.search(name, key) }.getOrNull()
             val bmp = m?.let { runCatching { MovieLookup.poster(this, it.posterUrl) }.getOrNull() }
             val blur = m?.takeIf { it.backdropUrl.isNotBlank() }?.let { runCatching { MovieLookup.poster(this, it.backdropUrl) }.getOrNull() } ?: bmp

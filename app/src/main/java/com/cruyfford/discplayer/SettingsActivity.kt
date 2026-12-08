@@ -197,8 +197,12 @@ class SettingsActivity : Activity() {
             BuildConfig.OPENSUBTITLES_KEY.isNotBlank() -> L.s("مدمج ✓", "Built in ✓")
             else -> L.s("غير مضاف", "Not added")
         }, L.s("لتحميل الترجمات من داخل البرنامج", "For downloading subtitles inside the app")) { editKey("opensubtitles", L.s("مفتاح OpenSubtitles.com (اتركه فاضي للمفتاح المدمج)", "OpenSubtitles.com key (leave empty for the built-in key)")) }
-        row(L.s("مفتاح صور TMDB", "TMDB artwork key"), if (artwork.getString("tmdb", "").isNullOrBlank()) L.s("غير مضاف", "Not added") else L.s("مضاف ✓", "Added ✓"), L.s("اختياري: صور وخلفيات أدق", "Optional: better posters and backdrops")) {
-            editKey("tmdb", L.s("مفتاح TMDB API v3 (اختياري)", "TMDB API v3 key (optional)"))
+        row(L.s("مفتاح صور TMDB", "TMDB artwork key"), when {
+            !artwork.getString("tmdb", "").isNullOrBlank() -> L.s("مضاف ✓", "Added ✓")
+            BuildConfig.TMDB_API_TOKEN.isNotBlank() -> L.s("مدمج ✓", "Built in ✓")
+            else -> L.s("غير مضاف", "Not added")
+        }, L.s("صور وخلفيات الأفلام", "Movie posters and backdrops")) {
+            editKey("tmdb", L.s("مفتاح TMDB (اتركه فارغاً للمفتاح المدمج)", "TMDB token or v3 key (empty for built-in)"))
         }
 
         section(L.s("التخزين والسجل", "Storage & history"))

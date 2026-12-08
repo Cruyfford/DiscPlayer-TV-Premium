@@ -15,6 +15,7 @@ android {
         versionName "1.0." + (System.getenv('VERSION_CODE') ?: '0')
         // Built-in OpenSubtitles.com key from the OPENSUBTITLES_KEY repository secret (empty if not set).
         buildConfigField "String", "OPENSUBTITLES_KEY", '"' + (System.getenv('OPENSUBTITLES_KEY') ?: '').replaceAll('[^A-Za-z0-9]', '') + '"'
+        buildConfigField "String", "TMDB_API_TOKEN", '"' + (System.getenv('TMDB_API_TOKEN') ?: '').trim().replaceAll('[^A-Za-z0-9._-]', '') + '"'
         ndk { abiFilters(*((System.getenv('EXTRA_ABI') ? ['arm64-v8a', 'armeabi-v7a', System.getenv('EXTRA_ABI')] : ['arm64-v8a', 'armeabi-v7a']))) }
     }
 

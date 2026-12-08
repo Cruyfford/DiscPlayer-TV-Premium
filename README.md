@@ -26,3 +26,6 @@ Not implemented: UDF-only discs, Blu-ray menus and playlists, protected Blu-ray/
 
 ### USB HD menu (experimental)
 Open USB & Files and choose USB_MENU created by USB Menu Studio PRO. Supports original video files using VLC, rendered menus, D-pad navigation, motion backgrounds (platform video decoding/GIF), optional music and Play All. USB auto-launch and device-specific playback need separate validation. All-files access may be required. Focus effects are limited to an animated outline, not full button animation.
+
+### TMDB artwork
+Set this repository's Actions secret `TMDB_API_TOKEN` (read access token or v3 API key). The APK builds with the credential in BuildConfig, uses it for movie artwork and verifies it against TMDB in CI. Settings can override it; clearing the override restores the built-in credential. No Cloudflare required. Built-in keys can be extracted from APKs; use a dedicated revocable credential and distribute accordingly.
