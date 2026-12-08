@@ -224,12 +224,14 @@ class FileBrowserActivity : Activity() {
             list.post { firstRow()?.requestFocus() }
             return
         }
+        if (HdMenuActivity.isMenu(dir)) row("🎬", L.s("تشغيل قائمة USB HD", "Play USB HD menu"), dir.name, "") { openHd(dir) }
         if (isDvdFolder(dir)) row("📀", L.s("تشغيل كقرص DVD (مع القوائم)", "Play as a DVD (with menus)"), dir.name, "") { play(dir, emptyList()) }
         val folders = entries.filter { it.isDirectory && !it.isHidden && !it.name.equals("VIDEO_TS", true) }.sortedBy { naturalKey(it.name) }
         val media = mediaIn(dir)
         folders.take(500).forEach { f ->
             val dvd = isDvdFolder(f)
-            row(if (dvd) "📀" else "📁", f.name, if (dvd) L.s("قرص DVD", "DVD") else "", "") { if (dvd) play(f, emptyList()) else open(f) }
+            val hd = HdMenuActivity.isMenu(f)
+            row(if (hd) "🎬" else if (dvd) "📀" else "📁", f.name, if (hd) "USB HD" else if (dvd) L.s("قرص DVD", "DVD") else "", "") { if (hd) openHd(f) else if (dvd) play(f, emptyList()) else open(f) }
         }
         val playlist = media.filter { kind(it) == "video" || kind(it) == "audio" }
         media.take(2000).forEach { f ->
@@ -271,6 +273,10 @@ class FileBrowserActivity : Activity() {
             val i = (0 until list.childCount).firstOrNull { (list.getChildAt(it).tag as? String) == dir.name }
             i?.let { list.getChildAt(it).requestFocus() }
         }
+    }
+
+    private fun openHd(dir: File) {
+        startActivity(Intent(this, HdMenuActivity::class.java).putExtra("root",dir.absolutePath))
     }
 
     private fun play(f: File, playlist: List<File>) {
