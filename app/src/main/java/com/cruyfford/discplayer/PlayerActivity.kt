@@ -45,6 +45,7 @@ class PlayerActivity : Activity() {
         /** Play a file or a DVD folder / ISO from a USB stick. */
         const val EXTRA_PATH = "path"
         const val EXTRA_PLAYLIST = "playlist"
+        const val EXTRA_FORCE_NEXT = "force_next"
 
         /** Does a VLC / disc track name match "العربية" / "الإنجليزية"? */
         fun langMatches(name: String, wanted: String): Boolean {
@@ -228,7 +229,7 @@ class PlayerActivity : Activity() {
                     ended = true
                     if (!menuMode) Resume.save(this, title, 0, 0)
                     if (DiscSession.sleepAt == -1L) { sleepNow(); return@setEventListener }
-                    val auto = AppPrefs.autoNext(this) || title.audioCd || filePath?.let { FileBrowserActivity.kind(java.io.File(it)) == "audio" } == true
+                    val auto = intent.getBooleanExtra(EXTRA_FORCE_NEXT, false) || AppPrefs.autoNext(this) || title.audioCd || filePath?.let { FileBrowserActivity.kind(java.io.File(it)) == "audio" } == true
                     if (filePath != null) { nextFile()?.takeIf { auto }?.let { openFile(it) } ?: finish(); return@setEventListener }
                     val next = if (menuMode || !auto) null else nextTitle()
                     if (next != null) openTitle(next) else finish()
@@ -914,7 +915,7 @@ class PlayerActivity : Activity() {
         if (!ended) Resume.save(this, title, currentMs(), lengthMs())
         ended = true
         handler.removeCallbacks(countdownTick)
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_PATH, p).putExtra(EXTRA_PLAYLIST, playlist.toTypedArray()))
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_PATH, p).putExtra(EXTRA_PLAYLIST, playlist.toTypedArray()).putExtra(EXTRA_FORCE_NEXT,intent.getBooleanExtra(EXTRA_FORCE_NEXT,false)))
         finish()
     }
 

@@ -23,3 +23,6 @@ Independent Android TV APK (`com.cruyfford.discplayer.premium`). Original reposi
 | Screensaver | After 3 minutes idle (home) or paused (player): slowly drifting artwork with the clock. |
 
 Not implemented: UDF-only discs, Blu-ray menus and playlists, protected Blu-ray/UHD, raw Mode 2 VCD/SVCD, ISO image playback. No physical drive testing performed.
+
+### USB HD menu (experimental)
+Open USB & Files and choose USB_MENU created by USB Menu Studio PRO. Supports original video files using VLC, rendered menus, D-pad navigation, motion backgrounds (platform video decoding/GIF), optional music and Play All. USB auto-launch and device-specific playback need separate validation. All-files access may be required. Focus effects are limited to an animated outline, not full button animation.
