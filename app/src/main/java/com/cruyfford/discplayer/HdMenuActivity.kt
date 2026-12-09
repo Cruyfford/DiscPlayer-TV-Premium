@@ -19,7 +19,30 @@ import kotlin.math.*
 /** USB HD v1, no network or external paths. The authored menu image retains the editor layout. */
 class HdMenuActivity : Activity() {
     companion object {
-        fun isMenu(dir: File) = dir.isDirectory && File(dir,"menu.json").isFile && dir.name.equals("USB_MENU",true)
+        fun manifest(dir: File): JSONObject? = runCatching {
+            if (!dir.isDirectory || dir.isHidden) return null
+            val root = dir.canonicalFile
+            val file = File(root,"menu.json").canonicalFile
+            if (file.parentFile != root || !file.isFile || file.length() !in 1L..2097152L) return null
+            JSONObject(file.readText(Charsets.UTF_8)).takeIf {
+                it.optString("format") == "USB_MENU_HD" && it.optInt("version") == 1 &&
+                (it.optJSONArray("pages")?.length() ?: 0) > 0 &&
+                (it.optJSONArray("episodes")?.length() ?: 0) > 0
+            }
+        }.getOrNull()
+        fun isMenu(dir: File) = manifest(dir) != null
+        fun cover(dir: File, data: JSONObject): File? = runCatching {
+            val root = dir.canonicalFile
+            val candidates = listOf(data.optString("cover"), "cover.jpg", "cover.png", "cover.webp",
+                data.optJSONArray("pages")?.optJSONObject(0)?.optString("image").orEmpty())
+            candidates.firstNotNullOfOrNull { path ->
+                if (path.isBlank() || File(path).isAbsolute) null else {
+                    val file = File(root,path).canonicalFile
+                    file.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile &&
+                        it.length() in 1L..8388608L && it.extension.lowercase() in setOf("png","jpg","jpeg","webp") }
+                }
+            }
+        }.getOrNull()
     }
     private lateinit var root: File
     private lateinit var data: JSONObject

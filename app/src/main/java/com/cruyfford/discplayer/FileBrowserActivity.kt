@@ -224,14 +224,24 @@ class FileBrowserActivity : Activity() {
             list.post { firstRow()?.requestFocus() }
             return
         }
-        if (HdMenuActivity.isMenu(dir)) row("🎬", L.s("تشغيل قائمة USB HD", "Play USB HD menu"), dir.name, "") { openHd(dir) }
+        HdMenuActivity.manifest(dir)?.let { data ->
+            row("🎬", L.s("تشغيل قائمة USB HD", "Play USB HD menu"), data.optString("title",dir.name), "",
+                cover = HdMenuActivity.cover(dir,data)) { openHd(dir) }
+        }
         if (isDvdFolder(dir)) row("📀", L.s("تشغيل كقرص DVD (مع القوائم)", "Play as a DVD (with menus)"), dir.name, "") { play(dir, emptyList()) }
         val folders = entries.filter { it.isDirectory && !it.isHidden && !it.name.equals("VIDEO_TS", true) }.sortedBy { naturalKey(it.name) }
         val media = mediaIn(dir)
         folders.take(500).forEach { f ->
             val dvd = isDvdFolder(f)
-            val hd = HdMenuActivity.isMenu(f)
-            row(if (hd) "🎬" else if (dvd) "📀" else "📁", f.name, if (hd) "USB HD" else if (dvd) L.s("قرص DVD", "DVD") else "", "") { if (hd) openHd(f) else if (dvd) play(f, emptyList()) else open(f) }
+            val hd = HdMenuActivity.manifest(f)
+            if (hd != null) {
+                val title = hd.optString("title").ifBlank { f.name }
+                val detail = "USB HD · " + (hd.optJSONArray("episodes")?.length() ?: 0) + " " + L.s("ملف فيديو", "videos")
+                row("🎬", f.name, if (title == f.name) detail else "$title · $detail", "",
+                    cover = HdMenuActivity.cover(f,hd)) { openHd(f) }
+            } else row(if (dvd) "📀" else "📁", f.name, if (dvd) L.s("قرص DVD", "DVD") else "", "") {
+                if (dvd) play(f, emptyList()) else open(f)
+            }
         }
         val playlist = media.filter { kind(it) == "video" || kind(it) == "audio" }
         media.take(2000).forEach { f ->
@@ -290,7 +300,7 @@ class FileBrowserActivity : Activity() {
 
     private fun firstRow(): View? = (0 until list.childCount).map { list.getChildAt(it) }.firstOrNull { it.isFocusable }
 
-    private fun row(icon: String, name: String, detail: String, badge: String, onClick: () -> Unit) {
+    private fun row(icon: String, name: String, detail: String, badge: String, cover: File? = null, onClick: () -> Unit) {
         val c = this
         val r = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -309,7 +319,23 @@ class FileBrowserActivity : Activity() {
             }
             setOnClickListener { onClick() }
         }
-        r.addView(Ui.text(c, icon, 26f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(48), WRAP_CONTENT))
+        val bitmap = cover?.let { file -> runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+            if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192) null else {
+                var sample = 1
+                while (maxOf(bounds.outWidth,bounds.outHeight) / sample > 320) sample *= 2
+                android.graphics.BitmapFactory.decodeFile(file.path,android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        }.getOrNull() }
+        if (bitmap != null) {
+            val image = android.widget.ImageView(c).apply {
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                setImageBitmap(bitmap)
+                contentDescription = name
+            }
+            r.addView(image, LinearLayout.LayoutParams(dp(58),dp(82)))
+        } else r.addView(Ui.text(c, icon, 26f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(48), WRAP_CONTENT))
         val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
         texts.addView(Ui.text(c, name, 20f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
         if (detail.isNotBlank()) texts.addView(Ui.text(c, detail, 14f, Ui.SUB))

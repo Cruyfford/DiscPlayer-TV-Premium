@@ -29,3 +29,5 @@ Open USB & Files and choose USB_MENU created by USB Menu Studio PRO. Supports or
 
 ### TMDB artwork
 Set this repository's Actions secret `TMDB_API_TOKEN` (read access token or v3 API key). The APK builds with the credential in BuildConfig, uses it for movie artwork and verifies it against TMDB in CI. Settings can override it; clearing the override restores the built-in credential. No Cloudflare required. Built-in keys can be extracted from APKs; use a dedicated revocable credential and distribute accordingly.
+
+USB HD menus are recognized from the versioned menu.json manifest regardless of folder name. Multiple named menus can coexist on a USB drive. The USB browser displays the bundled cover image (or the first rendered menu) beside each folder name, without internet. Keep the manifest and all relative media paths together when renaming.
