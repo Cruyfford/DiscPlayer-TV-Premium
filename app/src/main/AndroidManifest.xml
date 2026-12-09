@@ -46,6 +46,7 @@
             android:exported="false"
             android:theme="@style/PlayerTheme"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation" />
+        <activity android:name=".HdLibraryActivity" android:exported="false" android:theme="@style/PlayerTheme" android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation" />
         <activity android:name=".HdMenuActivity" android:exported="false" android:theme="@style/PlayerTheme" android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation" />
         <activity android:name=".DiagActivity" android:exported="true" />
         <activity

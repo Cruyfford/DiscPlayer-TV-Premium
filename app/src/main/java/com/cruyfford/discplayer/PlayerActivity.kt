@@ -715,6 +715,27 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun subtitleSyncItems() {
+        val ms = prefs.getLong("sdelay", 0L)
+        val value = java.lang.String.format(java.util.Locale.US, "%+.3f s", ms / 1000.0)
+        note(L.s("التوقيت الحالي: $value · السالب تقديم، الموجب تأخير", "Current: $value · negative earlier, positive later"))
+        fun adjust(delta: Long) {
+            val next = (prefs.getLong("sdelay",0L) + delta).coerceIn(-600000L,600000L)
+            prefs.edit().putLong("sdelay",next).apply()
+            player.setSpuDelay(next * 1000L)
+        }
+        item(L.s("تقديم 0.1 ثانية", "Earlier 0.1 s"), false) { adjust(-100L) }
+        item(L.s("تأخير 0.1 ثانية", "Later 0.1 s"), false) { adjust(100L) }
+        item(L.s("تقديم ثانية", "Earlier 1 s"), false) { adjust(-1000L) }
+        item(L.s("تأخير ثانية", "Later 1 s"), false) { adjust(1000L) }
+        item(L.s("تقديم 10 ثوانٍ", "Earlier 10 s"), false) { adjust(-10000L) }
+        item(L.s("تأخير 10 ثوانٍ", "Later 10 s"), false) { adjust(10000L) }
+        item(L.s("إعادة التوقيت إلى الصفر", "Reset timing to zero"), ms == 0L) {
+            prefs.edit().putLong("sdelay",0L).apply();player.setSpuDelay(0L)
+        }
+        note(L.s("يُطبّق أثناء التشغيل ويحفظ آخر توقيت. لا يؤثر على الترجمة المحروقة.", "Applies live and remembers the last offset. Does not affect burned-in subtitles."))
+    }
+
     private fun audioTab() {
         section(L.s("لغة الصوت", "Audio language"))
         val cur = player.audioTrack
@@ -768,7 +789,7 @@ class PlayerActivity : Activity() {
             }
         }
         section(L.s("مزامنة الترجمة", "Subtitle sync"))
-        delayItems("sdelay")
+        subtitleSyncItems()
         section(L.s("حجم الترجمة", "Subtitle size"))
         note(L.s("للترجمات النصية المحمّلة. ترجمات DVD الأصلية صور ثابتة الحجم.", "For downloaded text subtitles. Original DVD subtitles are fixed-size pictures."))
         val size = prefs.getInt("sub_size", 1)

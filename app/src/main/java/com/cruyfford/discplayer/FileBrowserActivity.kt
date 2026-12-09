@@ -183,6 +183,7 @@ class FileBrowserActivity : Activity() {
         pathText.text = ""
         list.removeAllViews()
         if (!hasAllFiles()) row("🔓", L.s("اسمح بالوصول لكل الملفات", "Allow access to all files"), L.s("عشان تظهر ملفات ISO والترجمات وكل الصيغ", "So ISO files, subtitles and every format show up"), "") { askAllFiles(this) }
+        row("🎬", L.s("مكتبة USB HD", "USB HD Library"), L.s("الأغلفة والقوائم التي أنشأتها", "Your authored menus and covers"), "") { startActivity(Intent(this,HdLibraryActivity::class.java)) }
         val usb = volumes.filter { it.removable }
         if (usb.isEmpty()) {
             list.addView(Ui.text(this, L.s("ما فيه فلاشة موصّلة. وصّل الفلاشة أو الهارديسك في التلفزيون، وبتظهر هنا تلقائياً.", "No USB stick connected. Plug a USB stick or hard disk into the TV and it will show up here."), 18f, Ui.SUB).apply {
