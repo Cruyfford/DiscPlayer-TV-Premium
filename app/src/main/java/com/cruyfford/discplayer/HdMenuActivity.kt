@@ -204,7 +204,27 @@ class HdMenuActivity : Activity() {
                 paint.style=Paint.Style.STROKE;paint.color=when(effect){"fire"->0xffff641e.toInt();"ice","lightning"->0xff65dbff.toInt();else->highlight}
                 paint.strokeWidth=if(effect=="none")4f else (3+3*pulse).toFloat()
                 if(effect!="none")paint.setShadowLayer((5+6*pulse).toFloat(),0f,0f,paint.color)
-                if(b.optString("shape")=="circle")c.drawOval(rect,paint) else c.drawRoundRect(rect,8f,8f,paint)
+                val outline=b.optJSONArray("outline")
+                val path=Path()
+                var valid=outline!=null && outline.length() in 3..512
+                if(valid && outline!=null){
+                    for(i in 0 until outline.length()){
+                        val point=outline.optJSONArray(i)
+                        val px=point?.optDouble(0,Double.NaN)?.toFloat() ?: Float.NaN
+                        val py=point?.optDouble(1,Double.NaN)?.toFloat() ?: Float.NaN
+                        if(!px.isFinite() || !py.isFinite() || px !in -100f..1060f || py !in -100f..640f){valid=false;break}
+                        if(i==0)path.moveTo(px,py) else path.lineTo(px,py)
+                    }
+                    path.close()
+                }
+                if(valid)c.drawPath(path,paint)
+                else when(b.optString("shape")){
+                    "circle" -> c.drawOval(rect,paint)
+                    "pill" -> c.drawRoundRect(rect,bh/2,bh/2,paint)
+                    "rounded" -> {val radius=min(bw,bh)*0.28f;c.drawRoundRect(rect,radius,radius,paint)}
+                    "diamond" -> {path.reset();path.moveTo(rect.centerX(),by);path.lineTo(bx+bw,rect.centerY());path.lineTo(rect.centerX(),by+bh);path.lineTo(bx,rect.centerY());path.close();c.drawPath(path,paint)}
+                    else -> {val radius=b.optDouble("radius",8.0).toFloat().coerceIn(0f,min(bw,bh)/2);c.drawRoundRect(rect,radius,radius,paint)}
+                }
                 paint.clearShadowLayer();paint.style=Paint.Style.FILL;paint.color=Color.WHITE
             }
             c.restore()
