@@ -1,0 +1,34 @@
+name: Build USB HD Library IPA
+on:
+  push:
+    branches: [usb-library-ios]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Generate Xcode project and install VLC
+        working-directory: ios
+        run: |
+          xcodegen generate
+          pod install
+      - name: Build for physical iPhone and iPad
+        working-directory: ios
+        run: |
+          xcodebuild -workspace USBHDLibrary.xcworkspace -scheme USBHDLibrary -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/USBHDLibrary.app out/Payload/
+          cd out
+          zip -qry USB-HD-Library-unsigned.ipa Payload
+          unzip -t USB-HD-Library-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USB-HD-Library-iOS-unsigned
+          path: out/USB-HD-Library-unsigned.ipa
