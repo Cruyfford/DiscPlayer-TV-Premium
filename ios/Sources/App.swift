@@ -64,85 +64,96 @@ final class Library: ObservableObject {
     @Published var projects:[Project] = []
     @Published var message = ""
     @Published var scanning = false
-    @Published var openedProject:Project?
     @Published var importError:String?
-    private var roots:[URL] = []
-    private var scoped:[URL] = []
-    private var generation = 0
-    private let key="USBHD.roots"
-    init() {
-        let saved = UserDefaults.standard.array(forKey:key) as? [Data] ?? []
-        for data in saved {
+    @Published var sourceName:String?
+    @Published var sourceAvailable=false
+    private var root:URL?
+    private var scoped:URL?
+    private var generation=0
+    private let key="USBHD.selectedDrive"
+    init(){
+        let old=(UserDefaults.standard.array(forKey:"USBHD.roots") as? [Data])?.last
+        if let saved=UserDefaults.standard.data(forKey:key) ?? old {
             var stale=false
-            if let u = try? URL(resolvingBookmarkData:data, options:[],relativeTo:nil,bookmarkDataIsStale:&stale) {
-                if u.startAccessingSecurityScopedResource(){scoped.append(u)}
-                roots.append(u)
+            if let url=try? URL(resolvingBookmarkData:saved,options:[],relativeTo:nil,bookmarkDataIsStale:&stale){
+                root=url;sourceName=url.lastPathComponent
+                if url.startAccessingSecurityScopedResource(){scoped=url}
+                if stale,let updated=try? url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil){
+                    UserDefaults.standard.set(updated,forKey:key)
+                }
             }
         }
         refresh()
     }
-    func add(_ url:URL) {
-        // A reselected USB folder may carry a fresh security scope after unplug/reconnect.
-        if url.startAccessingSecurityScopedResource(){scoped.append(url)}
-        roots.removeAll{$0.path==url.path};roots.append(url)
-        let bookmarks=roots.compactMap{try? $0.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)}
-        UserDefaults.standard.set(bookmarks,forKey:key)
-        refresh(selected:url)
+    func add(_ url:URL){
+        let granted=url.startAccessingSecurityScopedResource()
+        let old=scoped
+        scoped=granted ? url:nil
+        root=url;sourceName=url.lastPathComponent
+        if let data=try? url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil){
+            UserDefaults.standard.set(data,forKey:key)
+        }else{UserDefaults.standard.removeObject(forKey:key)}
+        old?.stopAccessingSecurityScopedResource()
+        refresh(userSelected:true)
     }
-    func refresh(selected:URL?=nil) {
-        generation += 1;let ticket=generation;scanning=true;message=""
-        let docs=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)
-        let sources=(selected.map{[$0]} ?? [])+roots+docs
+    func refresh(userSelected:Bool=false){
+        generation+=1;let ticket=generation
+        scanning=true;message="";importError=nil
+        let selected=root
         let lang=UserDefaults.standard.string(forKey:"lang") ?? "ar"
-        DispatchQueue.global(qos:.userInitiated).async {
-            var seen=Set<String>(), found=[Project](), visits=0
-            func scan(_ url:URL,_ depth:Int){
-                guard visits<1500,found.count<120,depth<=4,!url.lastPathComponent.hasPrefix("."),
-                      seen.insert(url.resolvingSymlinksInPath().path).inserted else{return}
-                visits += 1
-                if let p=Project.read(url){found.append(p);return}
-                guard depth<4,let children=try? FileManager.default.contentsOfDirectory(at:url,includingPropertiesForKeys:[.isDirectoryKey],options:[.skipsHiddenFiles]) else{return}
-                for child in children.prefix(500) where (try? child.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true {scan(child,depth+1)}
-            }
-            var direct:Project?
-            var problem:String?
-            if let selected {
-                do {
-                    // Coordinate the selected folder while reading its manifest from Files/USB.
-                    var coordinationError:NSError?
-                    let coordinator=NSFileCoordinator(filePresenter:nil)
-                    coordinator.coordinate(readingItemAt:selected,options:.withoutChanges,error:&coordinationError){_ in
-                        do {
-                            let children=try FileManager.default.contentsOfDirectory(at:selected,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])
-                            if children.contains(where:{$0.lastPathComponent.lowercased()=="menu.json"}) {
-                                direct=try Project.load(selected)
-                            }
-                        }catch{problem=error.localizedDescription}
-                    }
-                    if let coordinationError {
-                        // Some removable-volume providers don't implement coordination; try direct I/O.
-                        do {
-                            let children=try FileManager.default.contentsOfDirectory(at:selected,includingPropertiesForKeys:nil)
-                            if children.contains(where:{$0.lastPathComponent.lowercased()=="menu.json"}){direct=try Project.load(selected)}
-                        }catch{problem=error.localizedDescription}
-                        if direct==nil && problem==nil && !FileManager.default.isReadableFile(atPath:selected.path){problem=coordinationError.localizedDescription}
-                    }
+        let sources=selected.map{[$0]} ?? FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)
+        DispatchQueue.global(qos:.userInitiated).async{
+            var found=[Project](),seen=Set<String>(),visits=0
+            var firstError:String?,available=false
+            let fm=FileManager.default
+            func children(_ url:URL)throws->[URL]{
+                // External Files providers may require coordinated access; use their original URLs.
+                var output:[URL]?,readError:Error?,coordError:NSError?
+                NSFileCoordinator(filePresenter:nil).coordinate(readingItemAt:url,options:.withoutChanges,error:&coordError){coordinated in
+                    do{output=try fm.contentsOfDirectory(at:coordinated,includingPropertiesForKeys:[.isDirectoryKey],options:[.skipsHiddenFiles])}
+                    catch{readError=error}
                 }
-                if let direct {found.append(direct);seen.insert(direct.root.resolvingSymlinksInPath().path)}
+                if let output{return output}
+                do{return try fm.contentsOfDirectory(at:url,includingPropertiesForKeys:[.isDirectoryKey],options:[.skipsHiddenFiles])}
+                catch{throw readError ?? coordError ?? error}
             }
-            for u in sources{scan(u,0)}
+            func scan(_ url:URL,_ depth:Int){
+                guard visits<1500,found.count<120,depth<=4,
+                    seen.insert(url.resolvingSymlinksInPath().standardizedFileURL.path).inserted else{return}
+                visits+=1
+                let entries:[URL]
+                do{entries=try children(url);if depth==0{available=true}}
+                catch{if firstError==nil{firstError=error.localizedDescription};return}
+                if entries.contains(where:{$0.lastPathComponent.lowercased()=="menu.json"}){
+                    do{found.append(try Project.load(url));return}
+                    catch{if firstError==nil{firstError=error.localizedDescription}}
+                }
+                guard depth<4 else{return}
+                for entry in entries.prefix(500){
+                    if ["episodes","media","menus","video_ts","android","system volume information"].contains(entry.lastPathComponent.lowercased()){continue}
+                    var isDir:ObjCBool=false
+                    let directory=(try? entry.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) ?? (fm.fileExists(atPath:entry.path,isDirectory:&isDir) && isDir.boolValue)
+                    if directory{scan(entry,depth+1)}
+                }
+            }
+            for source in sources{scan(source,0)}
             let sorted=found.sorted{$0.data.title.localizedStandardCompare($1.data.title) == .orderedAscending}
-            let opened=direct, failure=problem
-            DispatchQueue.main.async {
+            let failure=firstError,isAvailable=available
+            DispatchQueue.main.async{
                 guard ticket==self.generation else{return}
-                self.projects=sorted;self.scanning=false
-                if let opened {self.openedProject=opened}
-                else if let failure {self.importError=failure}
-                else if selected != nil && sorted.isEmpty {self.importError=tr("لم أجد مشروع USB HD صالحاً. اختر المجلد الذي يحتوي على menu.json.","No valid USB HD project found. Select the folder containing menu.json.",lang)}
+                self.projects=sorted;self.scanning=false;self.sourceAvailable=selected != nil && isAvailable
+                if selected != nil && !isAvailable{
+                    self.message=tr("الفلاش غير متاح — أعد اختياره","USB unavailable — select it again",lang)
+                }else if selected != nil && sorted.isEmpty{
+                    self.message=tr("لم يتم العثور على قوائم USB HD","No USB HD menus found",lang)
+                }
+                if userSelected && sorted.isEmpty{
+                    self.importError=failure ?? tr("لم يتم العثور على menu.json داخل الفلاش أو مجلداته.","No menu.json was found in the selected USB drive or its folders.",lang)
+                }
             }
         }
     }
-    deinit{for u in scoped{u.stopAccessingSecurityScopedResource()}}
+    deinit{scoped?.stopAccessingSecurityScopedResource()}
 }
 extension Color {
     init(rgb:UInt32){self.init(red:Double((rgb>>16)&255)/255,green:Double((rgb>>8)&255)/255,blue:Double(rgb&255)/255)}
@@ -182,6 +193,7 @@ struct Cover:View {
 }
 struct Home:View {
     @ObservedObject var library:Library
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("lang") var lang="ar"
     @State private var importing=false
     @State private var settings=false
@@ -197,7 +209,7 @@ struct Home:View {
                 HStack{
                     Chip(icon:"gearshape",label:tr("الإعدادات","Settings",lang),primary:true){settings=true}
                     Chip(icon:"arrow.clockwise",label:tr("تحديث","Refresh",lang)){library.refresh()}
-                    Chip(icon:"folder",label:tr("فتح الفلاشة","Open USB",lang)){importing=true}
+                    Chip(icon:"folder",label:tr("اختيار الفلاش","Select USB",lang)){importing=true}
                     Spacer(minLength:0)
                 }.lineLimit(1).minimumScaleFactor(0.7)
                 ScrollView{
@@ -205,22 +217,26 @@ struct Home:View {
                         VStack(spacing:12){
                             Image(systemName:"externaldrive").font(.largeTitle)
                             Text(library.scanning ? tr("جارٍ البحث…","Scanning…",lang):tr("لا توجد قوائم USB HD","No USB HD menus",lang)).font(.headline)
-                            Text(tr("اختر مجلد المشروع من تطبيق الملفات.","Select a project folder in Files.",lang)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(tr("اختر الفلاش كاملاً من المواقع في تطبيق الملفات، وستظهر الأغلفة تلقائياً.","Select the entire USB drive in Files locations to display all covers.",lang)).font(.subheadline).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity).padding(.top,40)
                     }
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:14),count:g.size.width>=760 ? 3:g.size.width>=400 ? 2:1),spacing:14){
                         ForEach(library.projects){project in Button{selected=project}label:{Cover(project:project,lang:lang)}.buttonStyle(.plain)}
                     }.padding(3)
                 }
-                HStack{Spacer();Text(library.message.isEmpty ? "●  USB HD  •  \(library.projects.count) "+tr("قائمة","menus",lang):library.message).font(.caption).padding(8).background(Color(rgb:0x173353)).clipShape(RoundedRectangle(cornerRadius:12))}
+                HStack{
+                    if let source=library.sourceName {Text(source).font(.caption).lineLimit(1)}
+                    Spacer()
+                    Text(library.scanning ? tr("جارٍ الفحص…","Scanning…",lang):library.message.isEmpty ? (library.sourceAvailable ? "●  USB  •  ":"USB HD  •  ")+"\(library.projects.count) "+tr("قائمة","menus",lang):library.message).font(.caption).padding(8).background(Color(rgb:0x173353)).clipShape(RoundedRectangle(cornerRadius:12))
+                }
             }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity).background(bg)
         }.environment(\.layoutDirection,tr("ar","en",lang)=="ar" ? .rightToLeft:.leftToRight)
         .fileImporter(isPresented:$importing,allowedContentTypes:[.folder],allowsMultipleSelection:false){result in
             switch result{case .success(let urls):if let u=urls.first{library.add(u)}
             case .failure(let error):library.importError=error.localizedDescription}
         }
-        .onReceive(library.$openedProject){project in
-            if let project {selected=project;library.openedProject=nil}
+        .onChange(of:scenePhase){phase in
+            if phase == .active && !importing && selected==nil && !library.scanning{library.refresh()}
         }
         .alert(tr("تعذر فتح المشروع","Unable to open project",lang),isPresented:Binding(get:{library.importError != nil},set:{if !$0{library.importError=nil}})){
             Button("OK"){library.importError=nil}
