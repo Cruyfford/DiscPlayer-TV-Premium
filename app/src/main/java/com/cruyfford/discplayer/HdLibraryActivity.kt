@@ -24,6 +24,7 @@ class HdLibraryActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var scroll: ScrollView
     private lateinit var refreshButton: View
+    private var languageVersion=L.version
     private var cardColumns=3
     private var artHeight=150
     private val executor=Executors.newSingleThreadExecutor()
@@ -72,6 +73,7 @@ class HdLibraryActivity : Activity() {
             when(kind){
                 "back"->{c.drawLine(5f,12f,20f,12f,p);path.moveTo(11f,6f);path.lineTo(5f,12f);path.lineTo(11f,18f);c.drawPath(path,p)}
                 "refresh"->{c.drawArc(RectF(4f,4f,20f,20f),-70f,275f,false,p);path.moveTo(20f,4f);path.lineTo(20f,11f);path.lineTo(13f,11f);c.drawPath(path,p)}
+                "settings"->{c.drawCircle(12f,12f,6f,p);c.drawCircle(12f,12f,2.4f,p);for(i in 0..7){val a=i*Math.PI/4;c.drawLine((12+7*kotlin.math.cos(a)).toFloat(),(12+7*kotlin.math.sin(a)).toFloat(),(12+10*kotlin.math.cos(a)).toFloat(),(12+10*kotlin.math.sin(a)).toFloat(),p)}}
                 "folder"->{path.moveTo(3f,7f);path.lineTo(9f,7f);path.lineTo(11f,10f);path.lineTo(21f,10f);path.lineTo(21f,20f);path.lineTo(3f,20f);path.close();c.drawPath(path,p);c.drawLine(3f,13f,21f,13f,p)}
                 "usb"->{c.save();c.rotate(38f,12f,12f);c.drawRoundRect(RectF(6f,9f,18f,22f),3f,3f,p);c.drawRect(8f,2f,16f,9f,p);c.drawLine(11f,4f,11f,6f,p);c.drawLine(14f,4f,14f,6f,p);c.restore()}
                 "play"->{c.drawCircle(12f,12f,10f,p);p.style=Paint.Style.FILL;path.moveTo(10f,7f);path.lineTo(17f,12f);path.lineTo(10f,17f);path.close();c.drawPath(path,p)}
@@ -101,8 +103,7 @@ class HdLibraryActivity : Activity() {
         brand.addView(titles)
         val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
         fun addAction(v:View){actions.addView(v,LinearLayout.LayoutParams(WRAP_CONTENT,WRAP_CONTENT).apply{marginStart=dp(7)})}
-        addAction(actionChip("folder",L.s("فتح الفلاشة","Browse USB"),true){startActivity(Intent(this,FileBrowserActivity::class.java))})
-        addAction(actionChip("back",L.s("رجوع","Back")){finish()})
+        addAction(actionChip("settings",L.s("الإعدادات","Settings"),true){startActivity(Intent(this,SettingsActivity::class.java))})
         refreshButton=actionChip("refresh",L.s("تحديث","Refresh")){refresh()}
         addAction(refreshButton)
         if(!FileBrowserActivity.hasAllFiles())addAction(actionChip("usb",L.s("الصلاحية","Access")){FileBrowserActivity.askAllFiles(this)})
@@ -124,6 +125,9 @@ class HdLibraryActivity : Activity() {
         }
         column.addView(status,LinearLayout.LayoutParams(WRAP_CONTENT,WRAP_CONTENT).apply{gravity=Gravity.END;topMargin=dp(5)})
         setContentView(column)
+        if(Build.VERSION.SDK_INT in 23..29 && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE),42)
+        }
     }
     override fun onStart(){
         super.onStart()
@@ -133,7 +137,14 @@ class HdLibraryActivity : Activity() {
         }
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_EXPORTED) else registerReceiver(receiver,f)
     }
-    override fun onResume(){super.onResume();refresh()}
+    override fun onResume(){
+        super.onResume()
+        if(languageVersion!=L.version){recreate();return}
+        refresh()
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults);refresh()
+    }
     override fun onStop(){runCatching{unregisterReceiver(receiver)};super.onStop()}
     override fun onDestroy(){generation++;executor.shutdownNow();super.onDestroy()}
     private fun roots():List<File>{

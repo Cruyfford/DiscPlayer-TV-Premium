@@ -1,8 +1,8 @@
-name: Build APK
+name: Build USB HD Library APK
 
 on:
   push:
-    branches: [main, usb-hd-menu]
+    branches: [usb-library-standalone]
   workflow_dispatch:
 
 permissions:
@@ -29,13 +29,9 @@ jobs:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
 
-      - name: Prepare libdvdcss
-        run: bash scripts/fetch_libdvdcss.sh
-
       - name: Build
         env:
           OPENSUBTITLES_KEY: ${{ secrets.OPENSUBTITLES_KEY }}
-          TMDB_API_TOKEN: ${{ secrets.TMDB_API_TOKEN }}
           VERSION_CODE: ${{ github.run_number }}
         run: gradle --no-daemon assembleRelease
 
@@ -47,28 +43,19 @@ jobs:
           code=$(curl -sL -o /dev/null -w "%{http_code}" -H "Api-Key: $OPENSUBTITLES_KEY" -H "User-Agent: DiscPlayerTV v1.1" "https://api.opensubtitles.com/api/v1/subtitles?languages=ar&query=gladiator")
           echo "OpenSubtitles key check: HTTP $code (200 = key works)"
 
-      - name: Check TMDB key
-        env:
-          TMDB_API_TOKEN: ${{ secrets.TMDB_API_TOKEN }}
-        run: python scripts/check_tmdb.py
-
-      - name: Collect APK
+      - name: Collect and verify standalone APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk out/DiscPlayer-TV-Premium.apk
-          ls -la out
+          cp app/build/outputs/apk/release/*.apk out/USB-HD-Library.apk
+          python -c "import zipfile; z=zipfile.ZipFile('out/USB-HD-Library.apk'); assert not any(n.endswith('/libdiscnative.so') for n in z.namelist())"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          "$AAPT" dump badging out/USB-HD-Library.apk > out/badging.txt
+          grep "package: name='com.cruyfford.usbhd.library'" out/badging.txt
+          grep "launchable-activity: name='com.cruyfford.discplayer.HdLibraryActivity'" out/badging.txt
+          "$AAPT" dump xmltree out/USB-HD-Library.apk AndroidManifest.xml > out/manifest.txt
+          ! grep -E 'com.cruyfford.discplayer.(MainActivity|DiagActivity|RipActivity|FileBrowserActivity)|USB_DEVICE_ATTACHED' out/manifest.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DiscPlayer-TV-Premium
-          path: out/DiscPlayer-TV-Premium.apk
-
-      - name: Publish release "latest"
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest -y --cleanup-tag || true
-          gh release create latest out/DiscPlayer-TV-Premium.apk \
-            --title "DiscPlayer-TV Premium build ${{ github.run_number }}" \
-            --notes "APK for Android TV. Direct link: https://github.com/${{ github.repository }}/releases/download/latest/DiscPlayer-TV-Premium.apk"
+          name: USB-HD-Library
+          path: out/USB-HD-Library.apk

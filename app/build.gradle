@@ -8,7 +8,7 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.cruyfford.discplayer.premium'
+        applicationId 'com.cruyfford.usbhd.library'
         minSdk 21
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
@@ -19,9 +19,7 @@ android {
         ndk { abiFilters(*((System.getenv('EXTRA_ABI') ? ['arm64-v8a', 'armeabi-v7a', System.getenv('EXTRA_ABI')] : ['arm64-v8a', 'armeabi-v7a']))) }
     }
 
-    externalNativeBuild {
-        cmake { path 'src/main/cpp/CMakeLists.txt' }
-    }
+    // USB-only build: no optical drive JNI or libdvdcss compilation.
 
     signingConfigs {
         release {

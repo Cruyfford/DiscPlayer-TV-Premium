@@ -152,6 +152,9 @@ class PlayerActivity : Activity() {
         playlist = intent.getStringArrayExtra(EXTRA_PLAYLIST)?.toList() ?: emptyList()
         val id = intent.getIntExtra(EXTRA_VTS, -1)
         val fp = filePath
+        // Standalone APK plays only regular video files from USB HD menus, never a physical disc or ISO.
+        if (menuMode || fp == null || !java.io.File(fp).isFile || java.io.File(fp).extension.lowercase() !in FileBrowserActivity.VIDEO) { finish(); return }
+        playlist = playlist.filter { java.io.File(it).isFile && java.io.File(it).extension.lowercase() in FileBrowserActivity.VIDEO }
         val t = when {
             fp != null -> java.io.File(fp).let { f ->
                 DiscTitle(0, listOf(Extent(0, 0)), 0, emptyList(), emptyList(), fileName = f.absolutePath, exactBytes = if (f.isFile) f.length() else 0)

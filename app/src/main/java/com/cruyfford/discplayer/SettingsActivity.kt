@@ -181,13 +181,10 @@ class SettingsActivity : Activity() {
         }
         toggle(L.s("خط عريض", "Bold text"), player.getBoolean("sub_bold", true)) { player.edit().putBoolean("sub_bold", it).apply() }
 
-        section(L.s("الفلاشة وملفات الجهاز", "USB & TV files"))
-        row(L.s("تصفّح الفلاشة وشغّل الأفلام", "Browse USB and play movies"), "📁", L.s("كل الصيغ: MKV، MP4، AVI، ISO، VIDEO_TS، MP3، FLAC…", "All formats: MKV, MP4, AVI, ISO, VIDEO_TS, MP3, FLAC…")) {
-            startActivity(Intent(this, FileBrowserActivity::class.java))
-        }
+        section(L.s("مكتبة USB HD", "USB HD Library"))
         if (Build.VERSION.SDK_INT >= 30) {
             val all = Environment.isExternalStorageManager()
-            row(L.s("الوصول لكل الملفات", "Access to all files"), if (all) L.s("مسموح ✓", "Allowed ✓") else L.s("غير مسموح", "Not allowed"), L.s("مطلوب لملفات ISO والترجمات وكل الصيغ", "Needed for ISO files, subtitles and every format")) { FileBrowserActivity.askAllFiles(this) }
+            row(L.s("الوصول لكل الملفات", "Access to all files"), if (all) L.s("مسموح ✓", "Allowed ✓") else L.s("غير مسموح", "Not allowed"), L.s("مطلوب لقراءة قوائم USB HD والأغلفة والترجمات", "Needed to read USB HD menus, covers and subtitles")) { FileBrowserActivity.askAllFiles(this) }
         }
 
         section(L.s("الإنترنت", "Internet"))
@@ -197,19 +194,7 @@ class SettingsActivity : Activity() {
             BuildConfig.OPENSUBTITLES_KEY.isNotBlank() -> L.s("مدمج ✓", "Built in ✓")
             else -> L.s("غير مضاف", "Not added")
         }, L.s("لتحميل الترجمات من داخل البرنامج", "For downloading subtitles inside the app")) { editKey("opensubtitles", L.s("مفتاح OpenSubtitles.com (اتركه فاضي للمفتاح المدمج)", "OpenSubtitles.com key (leave empty for the built-in key)")) }
-        row(L.s("مفتاح صور TMDB", "TMDB artwork key"), when {
-            !artwork.getString("tmdb", "").isNullOrBlank() -> L.s("مضاف ✓", "Added ✓")
-            BuildConfig.TMDB_API_TOKEN.isNotBlank() -> L.s("مدمج ✓", "Built in ✓")
-            else -> L.s("غير مضاف", "Not added")
-        }, L.s("صور وخلفيات الأفلام", "Movie posters and backdrops")) {
-            editKey("tmdb", L.s("مفتاح TMDB (اتركه فارغاً للمفتاح المدمج)", "TMDB token or v3 key (empty for built-in)"))
-        }
-
         section(L.s("التخزين والسجل", "Storage & history"))
-        val cacheMb = (cacheDir.listFiles()?.filter { it.name.startsWith("poster_") }?.sumOf { it.length() } ?: 0) / 1e6
-        row(L.s("مسح صور الأفلام المؤقتة", "Clear cached artwork"), "%.1f MB".f(cacheMb)) {
-            cacheDir.listFiles()?.filter { it.name.startsWith("poster_") }?.forEach { it.delete() }; toast(L.s("تم المسح", "Cleared")); render(true)
-        }
         val subFiles = File(filesDir, "subs").listFiles()?.size ?: 0
         row(L.s("مسح الترجمات المحمّلة", "Clear downloaded subtitles"), L.s("$subFiles ملف", "$subFiles files")) {
             File(filesDir, "subs").deleteRecursively(); getSharedPreferences("subs", 0).edit().clear().apply(); toast(L.s("تم المسح", "Cleared")); render(true)
@@ -217,15 +202,8 @@ class SettingsActivity : Activity() {
         row(L.s("مسح نقاط المتابعة", "Clear resume points"), "${getSharedPreferences("resume", 0).all.size}") {
             getSharedPreferences("resume", 0).edit().clear().apply(); toast(L.s("تم المسح", "Cleared")); render(true)
         }
-        row(L.s("مسح سجل «شوهد مؤخراً»", "Clear “Recently watched”"), "${Library.list(this).size}") {
-            Library.list(this).forEach { Library.remove(this, it.label) }; toast(L.s("تم المسح", "Cleared")); render(true)
-        }
-
-        section(L.s("القارئ", "Drive"))
-        row(L.s("تشخيص القارئ", "Drive diagnostics"), "🩺", L.s("اختبار القراءة والكهرباء والمنطقة", "Tests reading, power and region")) { startActivity(Intent(this, DiagActivity::class.java)) }
-
         section(L.s("حول البرنامج", "About"))
-        row("DiscPlayer-TV Premium", L.s("الإصدار", "Version") + " ${BuildConfig.VERSION_NAME}", "github.com/Cruyfford/DiscPlayer-TV-Premium") {}
+        row("USB HD Library", L.s("الإصدار", "Version") + " ${BuildConfig.VERSION_NAME}", "github.com/Cruyfford/DiscPlayer-TV-Premium") {}
 
         if (focused != null) list.getChildAt(focused)?.requestFocus()
     }
