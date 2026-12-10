@@ -20,32 +20,52 @@ struct Project: Identifiable {
     let root: URL; let data: Manifest
     var id: String { root.path }
     func file(_ relative: String?) -> URL? {
-        guard let relative, !relative.isEmpty, !relative.hasPrefix("/") else { return nil }
-        let base = root.resolvingSymlinksInPath().standardizedFileURL
-        let url = base.appendingPathComponent(relative).resolvingSymlinksInPath().standardizedFileURL
-        guard url.path.hasPrefix(base.path + "/"), FileManager.default.fileExists(atPath:url.path) else { return nil }
+        guard let relative, !relative.isEmpty, !relative.hasPrefix("/"),
+              !relative.split(separator:"/").contains("..") else { return nil }
+        // Keep the original document-provider URL for I/O; use canonical paths only for containment.
+        let url = root.appendingPathComponent(relative)
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolved.hasPrefix(base + "/"), FileManager.default.fileExists(atPath:url.path) else { return nil }
         return url
     }
     var cover: URL? { file(data.cover) ?? file("cover.png") ?? file("cover.jpg") ?? file(data.pages.first?.image) }
-    static func read(_ root: URL) -> Project? {
+    static func read(_ root: URL) -> Project? { try? load(root) }
+    static func load(_ root: URL) throws -> Project {
         let u = root.appendingPathComponent("menu.json")
-        guard let size = try? u.resourceValues(forKeys:[.fileSizeKey]).fileSize, (1...2097152).contains(size),
-              let bytes = try? Data(contentsOf:u), let m = try? JSONDecoder().decode(Manifest.self,from:bytes),
-              m.format == "USB_MENU_HD", m.version == 1, m.width == 960, m.height == 540,
-              (1...100).contains(m.pages.count), (1...99).contains(m.episodes.count) else { return nil }
-        let p = Project(root:root,data:m)
-        let supported:Set<String> = ["mp4","mkv","avi","mov","mpeg","mpg","vob","webm","ts","m2ts","m4v","wmv"]
-        guard m.episodes.allSatisfy({ e in p.file(e.file).map{supported.contains($0.pathExtension.lowercased())} ?? false }),
-              m.pages.allSatisfy({ page in p.file(page.image) != nil && page.buttons.count <= 100 && page.buttons.allSatisfy({ b in
-                b.x >= 0 && b.y >= 0 && b.w > 0 && b.h > 0 && b.x+b.w <= 960 && b.y+b.h <= 540
-              })}) else {return nil}
+        let handle = try FileHandle(forReadingFrom:u)
+        defer { try? handle.close() }
+        let bytes = try handle.read(upToCount:2097153) ?? Data()
+        guard (1...2097152).contains(bytes.count) else {throw ImportError("حجم menu.json غير صالح","Invalid menu.json size")}
+        let m:Manifest
+        do {m=try JSONDecoder().decode(Manifest.self,from:bytes)}
+        catch {throw ImportError("تعذر قراءة menu.json: "+error.localizedDescription,"Cannot decode menu.json: "+error.localizedDescription)}
+        guard m.format == "USB_MENU_HD", m.version == 1, m.width == 960, m.height == 540,
+              (1...100).contains(m.pages.count), (1...99).contains(m.episodes.count)
+        else {throw ImportError("صيغة مشروع USB HD غير مدعومة","Unsupported USB HD project format")}
+        let p=Project(root:root,data:m)
+        // Match Android: the project can be listed without eagerly opening every media file.
+        // Missing media will be reported when the user tries to play it.
+        guard m.pages.allSatisfy({ $0.buttons.count<=100 && !$0.image.isEmpty }) else {
+            throw ImportError("بيانات القوائم غير صالحة","Invalid menu page data")
+        }
+        guard p.file(m.pages[0].image) != nil else {
+            throw ImportError("صورة القائمة الرئيسية غير موجودة أو لا يمكن الوصول إليها: "+m.pages[0].image,"Main menu image is missing or inaccessible: "+m.pages[0].image)
+        }
         return p
+    }
+    struct ImportError:LocalizedError {
+        let ar:String;let en:String
+        init(_ ar:String,_ en:String){self.ar=ar;self.en=en}
+        var errorDescription:String?{tr(ar,en,UserDefaults.standard.string(forKey:"lang") ?? "ar")}
     }
 }
 final class Library: ObservableObject {
     @Published var projects:[Project] = []
     @Published var message = ""
     @Published var scanning = false
+    @Published var openedProject:Project?
+    @Published var importError:String?
     private var roots:[URL] = []
     private var scoped:[URL] = []
     private var generation = 0
@@ -62,17 +82,18 @@ final class Library: ObservableObject {
         refresh()
     }
     func add(_ url:URL) {
-        if !roots.contains(where:{$0.path==url.path}) {
-            if url.startAccessingSecurityScopedResource(){scoped.append(url)}
-            roots.append(url)
-        }
+        // A reselected USB folder may carry a fresh security scope after unplug/reconnect.
+        if url.startAccessingSecurityScopedResource(){scoped.append(url)}
+        roots.removeAll{$0.path==url.path};roots.append(url)
         let bookmarks=roots.compactMap{try? $0.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)}
-        UserDefaults.standard.set(bookmarks,forKey:key);refresh()
+        UserDefaults.standard.set(bookmarks,forKey:key)
+        refresh(selected:url)
     }
-    func refresh() {
-        generation += 1;let ticket=generation;scanning=true
+    func refresh(selected:URL?=nil) {
+        generation += 1;let ticket=generation;scanning=true;message=""
         let docs=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)
-        let sources=roots+docs
+        let sources=(selected.map{[$0]} ?? [])+roots+docs
+        let lang=UserDefaults.standard.string(forKey:"lang") ?? "ar"
         DispatchQueue.global(qos:.userInitiated).async {
             var seen=Set<String>(), found=[Project](), visits=0
             func scan(_ url:URL,_ depth:Int){
@@ -83,9 +104,42 @@ final class Library: ObservableObject {
                 guard depth<4,let children=try? FileManager.default.contentsOfDirectory(at:url,includingPropertiesForKeys:[.isDirectoryKey],options:[.skipsHiddenFiles]) else{return}
                 for child in children.prefix(500) where (try? child.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true {scan(child,depth+1)}
             }
+            var direct:Project?
+            var problem:String?
+            if let selected {
+                do {
+                    // Coordinate the selected folder while reading its manifest from Files/USB.
+                    var coordinationError:NSError?
+                    let coordinator=NSFileCoordinator(filePresenter:nil)
+                    coordinator.coordinate(readingItemAt:selected,options:.withoutChanges,error:&coordinationError){_ in
+                        do {
+                            let children=try FileManager.default.contentsOfDirectory(at:selected,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])
+                            if children.contains(where:{$0.lastPathComponent.lowercased()=="menu.json"}) {
+                                direct=try Project.load(selected)
+                            }
+                        }catch{problem=error.localizedDescription}
+                    }
+                    if let coordinationError {
+                        // Some removable-volume providers don't implement coordination; try direct I/O.
+                        do {
+                            let children=try FileManager.default.contentsOfDirectory(at:selected,includingPropertiesForKeys:nil)
+                            if children.contains(where:{$0.lastPathComponent.lowercased()=="menu.json"}){direct=try Project.load(selected)}
+                        }catch{problem=error.localizedDescription}
+                        if direct==nil && problem==nil && !FileManager.default.isReadableFile(atPath:selected.path){problem=coordinationError.localizedDescription}
+                    }
+                }
+                if let direct {found.append(direct);seen.insert(direct.root.resolvingSymlinksInPath().path)}
+            }
             for u in sources{scan(u,0)}
             let sorted=found.sorted{$0.data.title.localizedStandardCompare($1.data.title) == .orderedAscending}
-            DispatchQueue.main.async {guard ticket==self.generation else{return};self.projects=sorted;self.scanning=false}
+            let opened=direct, failure=problem
+            DispatchQueue.main.async {
+                guard ticket==self.generation else{return}
+                self.projects=sorted;self.scanning=false
+                if let opened {self.openedProject=opened}
+                else if let failure {self.importError=failure}
+                else if selected != nil && sorted.isEmpty {self.importError=tr("لم أجد مشروع USB HD صالحاً. اختر المجلد الذي يحتوي على menu.json.","No valid USB HD project found. Select the folder containing menu.json.",lang)}
+            }
         }
     }
     deinit{for u in scoped{u.stopAccessingSecurityScopedResource()}}
@@ -163,8 +217,14 @@ struct Home:View {
         }.environment(\.layoutDirection,tr("ar","en",lang)=="ar" ? .rightToLeft:.leftToRight)
         .fileImporter(isPresented:$importing,allowedContentTypes:[.folder],allowsMultipleSelection:false){result in
             switch result{case .success(let urls):if let u=urls.first{library.add(u)}
-            case .failure(let error):library.message=error.localizedDescription}
+            case .failure(let error):library.importError=error.localizedDescription}
         }
+        .onReceive(library.$openedProject){project in
+            if let project {selected=project;library.openedProject=nil}
+        }
+        .alert(tr("تعذر فتح المشروع","Unable to open project",lang),isPresented:Binding(get:{library.importError != nil},set:{if !$0{library.importError=nil}})){
+            Button("OK"){library.importError=nil}
+        }message:{Text(library.importError ?? "")}
         .sheet(isPresented:$settings){SettingsView()}
         .fullScreenCover(item:$selected){p in MenuScreen(project:p)}
     }
@@ -245,6 +305,7 @@ struct MenuScreen:View {
     @State private var audio:AVAudioPlayer?
     @State private var introPlayed=false
     @State private var pulse=false
+    @State private var missingFile:String?
     var body:some View {
         GeometryReader{g in
             let scale=min(g.size.width/960,g.size.height/540)
@@ -275,6 +336,9 @@ struct MenuScreen:View {
             if !introPlayed{introPlayed=true;if let url=project.file(project.data.media?["intro"]){playback=PlayRequest(files:[url],all:false)}}
         }
         .onDisappear{audio?.stop()}
+        .alert("USB HD",isPresented:Binding(get:{missingFile != nil},set:{if !$0{missingFile=nil}})){
+            Button("OK"){missingFile=nil}
+        }message:{Text(missingFile ?? "")}
         .fullScreenCover(item:$playback,onDismiss:{startMusic()}){request in VideoScreen(request:request).onAppear{audio?.pause()}}
     }
     func startMusic(){if let audio{audio.play();return};if let u=project.file(project.data.media?["music"]){audio=try? AVAudioPlayer(contentsOf:u);audio?.numberOfLoops = -1;audio?.play()}}
@@ -282,10 +346,17 @@ struct MenuScreen:View {
     func activate(_ b:Manifest.ButtonData){
         if project.data.button_sound==true{AudioServicesPlaySystemSound(1104)}
         let a=b.action
-        if a=="all"{playback=PlayRequest(files:project.data.episodes.compactMap{project.file($0.file)},all:true)}
+        if a=="all"{
+            let files=project.data.episodes.compactMap{project.file($0.file)}
+            if files.count != project.data.episodes.count {missingFile=tr("بعض ملفات الحلقات غير موجودة أو تعذر الوصول إليها.","Some episode files are missing or inaccessible.",UserDefaults.standard.string(forKey:"lang") ?? "ar");return}
+            playback=PlayRequest(files:files,all:true)
+        }
         else if let n=Int(a.split(separator:":").last ?? ""),n>0{
             if a.hasPrefix("menu:"),n<=project.data.pages.count {if n==1{stack=[]}else{stack.append(page)};page=n-1;focused=0}
-            if a.hasPrefix("episode:"),n<=project.data.episodes.count,let u=project.file(project.data.episodes[n-1].file){playback=PlayRequest(files:[u],all:false)}
+            if a.hasPrefix("episode:"),n<=project.data.episodes.count{
+                if let u=project.file(project.data.episodes[n-1].file){playback=PlayRequest(files:[u],all:false)}
+                else{missingFile=project.data.episodes[n-1].file}
+            }
         }
     }
 }
